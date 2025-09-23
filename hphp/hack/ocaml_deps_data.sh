@@ -14,6 +14,7 @@ export HACK_OPAM_DEPS=(
   fileutils.0.6.4
   fmt.0.11.0
   iomux.0.4
+  landmarks-ppx.1.7
   lru.0.3.1
   lwt.5.10.1
   lwt_log.1.1.2
@@ -50,11 +51,6 @@ export OCAML_COMPILER_NAME="${OCAML_BASE_NAME}.${HACK_OCAML_VERSION}"
 
 UNAME=$(uname -s)
 ARCH=$(uname -m)
-if [ "$ARCH" == "x86_64" ]; then
-  HACK_OPAM_DEPS+=(landmarks-ppx.1.7)
-else
-  echo 'Platform is not x86-64, skipping landmarks'
-fi
 
 if [ "$UNAME" == "Linux" ] && [ "$ARCH" == "x86_64" ]; then
   HACK_OPAM_DEPS+=(ocaml-option-fp)
