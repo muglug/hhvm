@@ -1643,16 +1643,19 @@ pub fn elaborate_program(
         .unwrap();
 }
 
+#[allow(dead_code)]
 pub fn elaborate_fun_def(env: &mut Env, f: &mut nast::FunDef, parser_options: &ParserOptions) {
     LiftAwait::new(parser_options)
         .visit_fun_def(env, f)
         .unwrap();
 }
 
+#[allow(dead_code)]
 pub fn elaborate_class_(env: &mut Env, c: &mut nast::Class_, parser_options: &ParserOptions) {
     LiftAwait::new(parser_options).visit_class_(env, c).unwrap();
 }
 
+#[allow(dead_code)]
 pub fn elaborate_stmt(env: &mut Env, t: &mut nast::Stmt, parser_options: &ParserOptions) {
     LiftAwait::new(parser_options).visit_stmt(env, t).unwrap();
 }

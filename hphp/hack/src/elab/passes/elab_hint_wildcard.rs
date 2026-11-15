@@ -10,11 +10,14 @@ use nast::Hint_;
 
 use crate::prelude::*;
 
+/// Port of `Naming_elab_wildcard_hint`.
 #[derive(Clone, Copy, Default)]
 pub struct ElabHintWildcardPass {
     depth: usize,
     allow_wildcard: bool,
-    in_context: bool,
+    /// The next hint visited is an element of a context list (OCaml:
+    /// `on_ty_context`).
+    is_context: bool,
 }
 
 impl ElabHintWildcardPass {
@@ -29,34 +32,29 @@ impl ElabHintWildcardPass {
 impl Pass for ElabHintWildcardPass {
     fn on_ty_hint_top_down(&mut self, env: &Env, elem: &mut Hint) -> ControlFlow<()> {
         let Hint(pos, deref!(hint_)) = elem;
+        // Wildcard hints are _always_ disallowed in contexts. OCaml defines
+        // this on `context` (an alias of `hint`), whose handler runs before
+        // the one for hints; hints nested in a context are ordinary hints.
+        if std::mem::replace(&mut self.is_context, false) && matches!(hint_, Hint_::Hwildcard) {
+            env.emit_error(NamingError::InvalidWildcardContext(pos.clone()));
+            return Break(());
+        }
         match &hint_ {
             Hint_::Hwildcard => {
+                // prevents 3 as _
                 if self.allow_wildcard && self.depth >= 1 {
-                    // This is valid; continue
                     Continue(())
                 } else {
-                    // Wildcard hints are disallowed here; add an error
-                    let err = if self.in_context {
-                        NamingError::InvalidWildcardContext(pos.clone())
-                    } else {
-                        NamingError::WildcardHintDisallowed(pos.clone())
-                    };
-                    env.emit_error(err);
+                    env.emit_error(NamingError::WildcardHintDisallowed(pos.clone()));
                     Break(())
                 }
             }
-            _ => {
-                // This isn't a wildcard hint; continue
-                Continue(())
-            }
+            _ => Continue(()),
         }
     }
 
-    // Wildcard hints are _always_ disallowed in contexts
-    // TODO: we define this on `context` in OCaml - we need a newtype
-    // to do the same here
     fn on_ty_contexts_top_down(&mut self, _: &Env, _: &mut Contexts) -> ControlFlow<()> {
-        self.in_context = true;
+        self.is_context = true;
         Continue(())
     }
 
@@ -64,6 +62,7 @@ impl Pass for ElabHintWildcardPass {
         match elem {
             Expr_::Cast(..) => self.incr_depth(),
             Expr_::Is(..) | Expr_::As(..) => self.allow_wildcard = true,
+            Expr_::Lfun(..) | Expr_::Efun(..) => self.allow_wildcard = true,
             _ => (),
         }
         Continue(())
@@ -75,6 +74,12 @@ impl Pass for ElabHintWildcardPass {
         _: &mut nast::PatRefinement,
     ) -> ControlFlow<()> {
         self.allow_wildcard = true;
+        Continue(())
+    }
+
+    // Reset flag on entering a lambda body
+    fn on_ty_func_body_top_down(&mut self, _: &Env, _: &mut nast::FuncBody) -> ControlFlow<()> {
+        self.allow_wildcard = false;
         Continue(())
     }
 
@@ -168,7 +173,10 @@ mod tests {
                 Pos::default(),
                 Box::new(Hint_::Htuple(nast::TupleInfo {
                     required: vec![make_wildcard()],
-                    open: false,
+                    extra: nast::TupleExtra::Hextra(nast::TupleExtraInfo {
+                        optional: vec![],
+                        variadic: None,
+                    }),
                 })),
             ),
         )));
@@ -176,22 +184,38 @@ mod tests {
 
         assert!(env.into_errors().is_empty());
         assert!(match elem {
-            Expr_::Is(
-                deref!((
+            Expr_::Is(deref!((
+                _,
+                Hint(
                     _,
-                    Hint(
-                        _,
-                        deref!(
-                            Hint_::Htuple(nast::TupleInfo {
-                                required: mut hints,
-                                ..
-                            })
-                        ),
-                    ),
-                )),
-            ) => hints.pop().map_or(false, |hint| is_wildcard(&hint)),
+                    deref!(Hint_::Htuple(nast::TupleInfo {
+                        required: mut hints,
+                        ..
+                    })),
+                ),
+            ))) => hints.pop().map_or(false, |hint| is_wildcard(&hint)),
             _ => false,
         })
+    }
+
+    // -- Wildcard hint in `Upcast` expressions --------------------------------
+    #[test]
+    // Since `Upcast` sets `allow_wildcard` to false and the flag is only
+    // set  to true in `targ`s or `Is`/`As` expressions we expect all wildcard
+    // hints appearing here to be invalid
+    fn test_expr_upcast_top_level_invalid() {
+        let env = Env::default();
+
+        let mut pass = ElabHintWildcardPass::default();
+        elem.transform(&env, &mut pass);
+
+        let wildcard_hint_disallowed_err_opt = env.into_errors().pop();
+        assert!(matches!(
+            wildcard_hint_disallowed_err_opt,
+            Some(NamingPhaseError::Naming(
+                NamingError::WildcardHintDisallowed(_)
+            ))
+        ));
     }
 
     // -- Wildcard hint in `Cast` expressions ----------------------------------

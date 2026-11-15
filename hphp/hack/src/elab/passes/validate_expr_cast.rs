@@ -17,14 +17,11 @@ pub struct ValidateExprCastPass;
 impl Pass for ValidateExprCastPass {
     fn on_ty_expr__bottom_up(&mut self, env: &Env, expr: &mut Expr_) -> ControlFlow<()> {
         match &*expr {
-            Expr_::Cast(
-                deref!((
-                    Hint(_, deref!(Hint_::Hprim(Tint | Tbool | Tfloat | Tstring))),
-                    _
-                )),
-            ) => Continue(()),
+            Expr_::Cast(deref!((Hint(_, deref!(Hint_::Hprim(Tint | Tbool | Tfloat))), _))) => Continue(()),
             Expr_::Cast(deref!((Hint(_, deref!(Hint_::Happly(Id(_, tycon_nm), _))), _)))
-                if tycon_nm == sn::collections::DICT || tycon_nm == sn::collections::VEC =>
+                if tycon_nm == sn::collections::DICT
+                    || tycon_nm == sn::collections::VEC
+                    || tycon_nm == sn::typehints::HH_STRING =>
             {
                 Continue(())
             }
