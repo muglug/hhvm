@@ -29,6 +29,7 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNTIME_PRIOR_ATTEMPTS: ${{ vars.RUNTIME_PRIOR_ATTEMPTS }}
           RUNTIME_REGISTRY_ACCOUNT: ${{ vars.RUNTIME_REGISTRY_ACCOUNT }}
         run: build/runtime/release
 
