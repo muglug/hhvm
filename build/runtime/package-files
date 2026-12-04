@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+binary=${1:?provide an HHVM binary}
+dest=${2:?provide an output directory}
+mkdir -p "$dest/lib"
+ldd "$binary" > "$dest/linked"
+if grep -q 'not found' "$dest/linked"; then cat "$dest/linked" >&2; exit 1; fi
+while read -r soname path; do
+  case "$soname" in libc.so.*|libpthread.so.*|libdl.so.*|libm.so.*|librt.so.*|libresolv.so.*) continue;; esac
+  cp -L "$path" "$dest/lib/$soname"
+done < <(awk '$2 == "=>" && $3 ~ /^\// {print $1, $3}' "$dest/linked")
+strip -o "$dest/hhvm" "$binary"

@@ -1,0 +1,95 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: On-demand ARM64 builds for the flags-hhvm ECR repository
+Parameters:
+  RuntimeRegistryAccount:
+    Type: String
+    AllowedPattern: '[0-9]{12}'
+    Description: AWS account hosting the flags-hhvm ECR repository in the same region
+Resources:
+  GitHubIdentity:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/flags-hhvm-runtime
+      RetentionInDays: 14
+  Worker:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+              ArnEquals: {'aws:SourceArn': !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/flags-hhvm-runtime'}
+      Policies:
+        - PolicyName: PublishRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: ['ecr:BatchCheckLayerAvailability', 'ecr:BatchGetImage', 'ecr:CompleteLayerUpload', 'ecr:GetDownloadUrlForLayer', 'ecr:InitiateLayerUpload', 'ecr:PutImage', 'ecr:UploadLayerPart']
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${RuntimeRegistryAccount}:repository/flags-hhvm'
+  Project:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: flags-hhvm-runtime
+      ServiceRole: !GetAtt Worker.Arn
+      Source:
+        Type: GITHUB
+        Location: https://github.com/muglug/hhvm.git
+        GitCloneDepth: 1
+        BuildSpec: build/runtime/buildspec.yml
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_LARGE
+        Image: aws/codebuild/amazonlinux-aarch64-standard:4.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: RUNTIME_REPOSITORY_URI
+            Value: !Sub '${RuntimeRegistryAccount}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/flags-hhvm'
+      LogsConfig:
+        CloudWatchLogs: {Status: ENABLED, GroupName: !Ref Logs}
+      Artifacts: {Type: NO_ARTIFACTS}
+      TimeoutInMinutes: 180
+      QueuedTimeoutInMinutes: 15
+      ConcurrentBuildLimit: 1
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 14400
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Ref GitHubIdentity}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: {'token.actions.githubusercontent.com:aud': sts.amazonaws.com}
+              StringLike: {'token.actions.githubusercontent.com:sub': 'repo:muglug/hhvm:ref:refs/tags/flags-runtime-v*'}
+      Policies:
+        - PolicyName: StartAndMonitor
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds']
+                Resource: !GetAtt Project.Arn
+              - Effect: Allow
+                Action: ecr:DescribeImages
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${RuntimeRegistryAccount}:repository/flags-hhvm'
+Outputs:
+  ReleaseRoleArn: {Value: !GetAtt ReleaseRole.Arn}
+  WorkerRoleArn: {Value: !GetAtt Worker.Arn}
