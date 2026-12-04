@@ -12,7 +12,8 @@ phases:
         registry="${RUNTIME_REPOSITORY_URI%%/*}"
         aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
         tag="$RUNTIME_REPOSITORY_URI:git-$revision"
-        docker build --progress=plain --platform linux/arm64 --build-arg REVISION="$revision" -f build/runtime/Dockerfile -t "$tag" .
+        docker build --progress=plain --platform linux/arm64 --build-arg REVISION="$revision" \
+          --build-arg HHVM_OSS_JOBS="${HHVM_OSS_JOBS:-8}" -f build/runtime/Dockerfile -t "$tag" .
         docker run --rm "$tag" hhvm --version
         docker run --rm -i "$tag" bash -s < build/runtime/check-typechecker
         docker push "$tag"
