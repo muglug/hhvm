@@ -1282,6 +1282,7 @@ fn test_service() {
     let lsp_log = tmp.join("lsp.log");
     let t = client_ide_service::make(client_ide_message::DaemonArgs {
         init_id: "test".to_string(),
+        lwt_libev_engine: false,
         verbose_to_stderr: false,
         verbose_to_file: false,
         client_lsp_log_fn: lsp_log.to_str().unwrap().to_string(),
@@ -1414,6 +1415,7 @@ fn compare_() {
     );
     let t = client_ide_service::make(client_ide_message::DaemonArgs {
         init_id: "cmp".to_string(),
+        lwt_libev_engine: false,
         verbose_to_stderr: false,
         verbose_to_file: false,
         client_lsp_log_fn: format!("{}.lsp_log", out_path),

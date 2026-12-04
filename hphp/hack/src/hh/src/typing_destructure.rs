@@ -519,6 +519,14 @@ fn type_shape(
     rhs_ty: Ty,
 ) -> (tast::Expr, Ty, Vec<Ty>) {
     let r = typing_reason::shape_or_tuple_destructure(pat_pos.clone());
+    let keys: Vec<_> = shape_pat
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect();
+    for error in crate::typing_shapes::check_shape_keys_validity(env, &keys) {
+        crate::typing_error_utils::add_typing_error(&error, env);
+    }
     let mut acc = shape_fields::empty();
     for shape_field in &shape_pat.fields {
         let field_ty = typing_env::fresh_type(env, field_pos_of_ast_sfn(&shape_field.name));

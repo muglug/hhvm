@@ -2461,6 +2461,11 @@ impl Visitor<'_> {
                     autocomplete_enum_value_in_call(self.st, env, &ft, &call.args)
                 }
             }
+            aast::Expr_::New(ctor) => {
+                if let Some(ft) = expand_fun(env, ctor.4.clone()) {
+                    autocomplete_named_argument_in_call(self.st, env, &ft, &ctor.2);
+                }
+            }
             aast::Expr_::EnumClassLabel(ecl) if is_auto_complete(self.st, &ecl.1) => {
                 let (opt_cname, n) = &**ecl;
                 autocomplete_enum_class_label(

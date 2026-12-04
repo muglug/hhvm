@@ -944,26 +944,31 @@ fn locl_subst_keeps(ty: &Ty, subst: &locl_subst::T) -> bool {
 }
 
 /// Remove escaping expression-dependent types from the global tpenv.
-///     Without this cleanup, expression-dependent types introduced inside
-///     one scope leak into subsequent scopes via the global tpenv.
-///     typing_taccess expands type constants on a Tgeneric by iterating
-///     over all its upper bounds and intersecting the results. With the
-///     recursive `with` refinement pattern (e.g.,
-///       abstract const type TCB as IRepBuilder
-///         with { type TCB = this::TCB };
-///     ), each scope adds a distinct `with` upper bound to the mangled
-///     generic, so typing_taccess produces a growing intersection,
-///     causing exponential blowup.
+/// Without this cleanup, expression-dependent types introduced inside
+/// one scope leak into subsequent scopes via the global tpenv.
+/// typing_taccess expands type constants on a Tgeneric by iterating
+/// over all its upper bounds and intersecting the results. Consider this
+/// recursive `with` refinement pattern:
 ///
-///     After the refresh steps above have replaced escaping types in
-///     locals, the return type, and unsolved tyvar bounds, we:
-///     1. Build a substitution mapping each deleted expr-dep generic
-///        to its upper bound (read before deletion)
-///     2. Delete the expr-dep entries from the tpenv
-///     3. Apply the substitution to remaining tpenv entries' bounds
-///        (cleaning stale `with` refinements that reference deleted types)
-///     4. Apply the substitution to solved tyvar solutions (which the
-///        refresh steps expanded inline but did not write back)
+/// ```hack
+/// abstract const type TCB as IRepBuilder
+///   with { type TCB = this::TCB };
+/// ```
+///
+/// Each scope adds a distinct `with` upper bound to the mangled
+/// generic, so typing_taccess produces a growing intersection,
+/// causing exponential blowup.
+///
+/// After the refresh steps above have replaced escaping types in
+/// locals, the return type, and unsolved tyvar bounds, we:
+///
+/// 1. Build a substitution mapping each deleted expr-dep generic
+///    to its upper bound (read before deletion)
+/// 2. Delete the expr-dep entries from the tpenv
+/// 3. Apply the substitution to remaining tpenv entries' bounds
+///    (cleaning stale `with` refinements that reference deleted types)
+/// 4. Apply the substitution to solved tyvar solutions (which the
+///    refresh steps expanded inline but did not write back)
 fn remove_expr_dep_types_from_tpenv(types: &[String], env: &mut Env) {
     let pre_deletion_tpenv = env_::get_global_tpenv(env);
 

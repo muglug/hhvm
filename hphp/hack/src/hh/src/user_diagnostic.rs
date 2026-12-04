@@ -434,12 +434,14 @@ pub fn error_code_to_string(error_code: isize) -> String {
 
 /// The string looks like:
 ///
-///     ERROR/WARN: path/to/file.php pos...
-///     error/warning: You have a problem here (Typing4110)
-///       path/to/other/file.php pos...
-///       Because this is wrong
-///       path/to/other/file.php pos...
-///       And this too
+/// ```text
+/// ERROR/WARN: path/to/file.php pos...
+/// error/warning: You have a problem here (Typing4110)
+///   path/to/other/file.php pos...
+///   Because this is wrong
+///   path/to/other/file.php pos...
+///   And this too
+/// ```
 ///
 /// (The messages are byte strings; bytes that are not UTF-8 are replaced
 /// with U+FFFD, as `crate::diagnostics_helpers::to_plain_string` does.)

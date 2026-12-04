@@ -352,20 +352,15 @@ impl Warning for typing_warning::truthiness_test::T {
                 self.ty,
                 match sketchy {
                     SketchyKind::String => format!(
-                        "The values `\"\"` and `\"0\"` are both considered falsy. To check for {}emptiness, use `{}Str\\is_empty{}`.",
+                        "The values `\"\"` and `\"0\"` are both considered falsy. To check for {}emptiness, compare against `\"\"` explicitly.",
                         if not { "" } else { "non-" },
-                        if not { "" } else { "!" },
-                        match &self.expr {
-                            None => "".to_string(),
-                            Some(e) => format!("({})", e),
-                        }
                     ),
                     SketchyKind::Arraykey => {
                         "The values `0`, `\"\"`, and `\"0\"` are all considered falsy. Test for them explicitly.".to_string()
                     }
                     SketchyKind::Stringish => concat!(
                         "The values `\"\"` and `\"0\"` are both considered falsy, but objects will be truthy even if their `__toString` returns `\"\"` or `\"0\"`.\n",
-                        "To check for emptiness, convert to a string and use `Str\\is_empty`."
+                        "To check for emptiness, convert to a string and compare against the empty string."
                     )
                     .to_string(),
                     SketchyKind::XhpChild => {
@@ -1577,11 +1572,11 @@ mod tests {
         );
         assert_eq!(
             claim(K::Sketchy(SketchyKind::String), None, false),
-            "Sketchy condition: testing the truthiness of string may not behave as expected.\nThe values `\"\"` and `\"0\"` are both considered falsy. To check for non-emptiness, use `!Str\\is_empty`."
+            "Sketchy condition: testing the truthiness of string may not behave as expected.\nThe values `\"\"` and `\"0\"` are both considered falsy. To check for non-emptiness, compare against `\"\"` explicitly."
         );
         assert_eq!(
             claim(K::Sketchy(SketchyKind::String), Some("$x"), true),
-            "`!$x` is a sketchy condition: testing the falsiness of string may not behave as expected.\nThe values `\"\"` and `\"0\"` are both considered falsy. To check for emptiness, use `Str\\is_empty($x)`."
+            "`!$x` is a sketchy condition: testing the falsiness of string may not behave as expected.\nThe values `\"\"` and `\"0\"` are both considered falsy. To check for emptiness, compare against `\"\"` explicitly."
         );
         assert_eq!(
             claim(K::Sketchy(SketchyKind::Arraykey), Some("$x"), false),

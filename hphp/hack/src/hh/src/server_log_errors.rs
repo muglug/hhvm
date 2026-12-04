@@ -35,7 +35,7 @@ pub fn go(
         warnings_saved_state: None,
     };
     let _ = preexisting_warnings;
-    let (errors, _tasts) = server_status_single::go(num_workers, &file_names, &ctx, false, &tast_error_filter);
+    let (diagnostics, _tasts) = server_status_single::go(num_workers, &file_names, &ctx, false, &tast_error_filter);
     // Define error JSON serialization function.
     // This differs from `hh --json` to align with the information sent to VSCode
     // (similar structure, though not identical). The `hh --json` format includes
@@ -73,11 +73,11 @@ pub fn go(
             ),
         ])
     };
-    let errors = diagnostics::drop_fixmed_errors_in_files(errors);
-    let file_to_errors = diagnostics::as_map(errors);
+    let diagnostics = diagnostics::drop_fixmed_errors_in_files(diagnostics);
+    let file_to_diagnostics = diagnostics::as_map(diagnostics);
     let compute_file_telemetry = |fn_: &String| {
         let relpath = relative_path::create_detect_prefix(fn_);
-        let diagnostics: Vec<yojson::T> = file_to_errors
+        let diagnostics: Vec<yojson::T> = file_to_diagnostics
             .get(&relpath)
             .map(|l| l.iter().map(error_to_json).collect())
             .unwrap_or_default();

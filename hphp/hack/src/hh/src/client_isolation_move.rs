@@ -24,7 +24,6 @@ use crate::rt::ocaml_filename;
 use crate::rt::ocaml_unix;
 use crate::server_command_types;
 use crate::server_isolation_types;
-use crate::utils::print_count;
 
 /// `Exn.to_string exn`
 fn exn_to_string(exn: &Exn) -> String {
@@ -244,7 +243,7 @@ pub mod move_error {
     pub fn of_status(status: &server_command_types::server_status::T) -> Vec<T> {
         use crate::user_diagnostic::Severity;
         status
-            .error_list
+            .diagnostics.error_list
             .iter()
             .filter_map(|diagnostic| match diagnostic.severity {
                 Severity::Warning { .. } => None,
@@ -456,107 +455,17 @@ pub mod output {
         J::Assoc(assoc)
     }
 
-    pub fn first_line(message: &str) -> &str {
-        match message.find('\n') {
-            Some(i) => &message[..i],
-            None => message,
-        }
-    }
-
-    pub const SHOWN_ERRORS: usize = 10;
-
-    fn print_blocked(
-        out: &mut dyn Write,
-        blockers: &[server_isolation_types::Blocker],
-    ) -> std::io::Result<()> {
-        let files: Vec<String> = blockers
-            .iter()
-            .map(|server_isolation_types::Blocker { file, .. }| file.clone())
-            .collect();
-        write!(
-            out,
-            "Not moved: referenced from {} outside.\n",
-            print_count(files.len() as isize, "file")
-        )?;
-        crate::utils::fprint_capped_list(out, None, Some("; --json lists them all"), &files)
-    }
-
-    fn print_not_moved(
-        out: &mut dyn Write,
-        errors: &[move_error::T],
-        baseline_restored: bool,
-    ) -> std::io::Result<()> {
-        write!(
-            out,
-            "Not moved: the move introduced {}, and it was undone.\n",
-            print_count(errors.len() as isize, "error")
-        )?;
-        for move_error::T {
-            code,
-            file,
-            line,
-            message,
-        } in errors.iter().take(SHOWN_ERRORS)
-        {
-            write!(
-                out,
-                "  {} {}:{}: {}\n",
-                code,
-                relative_path::suffix(file),
-                line,
-                first_line(message)
-            )?
-        }
-        if errors.len() > SHOWN_ERRORS {
-            write!(out, "  and {} more\n", errors.len() - SHOWN_ERRORS)?
-        }
-        if !baseline_restored {
-            eprint!(
-                "warning: the server's errors after the undo differ from those before the move; `hh restart` clears that\n"
-            )
-        }
-        Ok(())
-    }
-
-    pub fn print_text(
-        out: &mut dyn Write,
-        source: &str,
-        target: &str,
-        outcome: &Outcome,
-    ) -> std::io::Result<()> {
-        match outcome {
-            Outcome::Moved { files } => write!(
-                out,
-                "Moved: {} from {} to {}, with no new errors.\n",
-                print_count(*files, "file"),
-                source,
-                target
-            ),
-            Outcome::Refused(reason) => write!(out, "Did not run: {}\n", reason),
-            Outcome::Blocked(blockers) => print_blocked(out, blockers),
-            Outcome::NotMoved {
-                errors,
-                baseline_restored,
-            } => print_not_moved(out, errors, *baseline_restored),
-        }
-    }
-
     pub fn print_outcome(
         out: &mut dyn Write,
         source: &str,
         target: &str,
-        output_json: bool,
         outcome: &Outcome,
     ) -> std::io::Result<()> {
-        if output_json {
-            write!(
-                out,
-                "{}\n",
-                crate::yojson::safe::to_string(&to_json(source, target, outcome))
-            )
-        } else {
-            print_text(out, source, target, outcome)
+        writeln!(out, "{}", crate::yojson::safe::to_string(&to_json(source, target, outcome)))?;
+        if let Outcome::NotMoved { baseline_restored: false, .. } = outcome {
+            eprintln!("warning: the server's errors after the undo differ from those before the move; `hh restart` clears that");
         }
+        Ok(())
     }
 
     pub fn exit_status(outcome: &Outcome) -> exit_status::T {
@@ -809,7 +718,7 @@ fn try_move(
 /// errors, and otherwise leaves it where it was. It asks the running server,
 /// with the isolation query for each directory and the status for the errors,
 /// each answered after the server has picked up every change on disk. It prints
-/// what came of it, as JSON when `args.output_json` is set, and gives the exit
+/// what came of it as JSON, and gives the exit
 /// status: zero only when the directory moved.
 ///
 /// `connect` opens a new connection to the server (its argument is
@@ -887,7 +796,7 @@ pub fn move_into(
     {
         let stdout = std::io::stdout();
         let mut stdout = stdout.lock();
-        let _ = output::print_outcome(&mut stdout, &source, &target, args.output_json, &outcome);
+        let _ = output::print_outcome(&mut stdout, &source, &target, &outcome);
         let _ = stdout.flush();
     }
     Ok(output::exit_status(&outcome))

@@ -6,7 +6,7 @@
 //! Port of the error mode of `hh_single_type_check.ml` (`Errors`): parse,
 //! name and declare the files and the builtins (`parse_name_and_decl`), then
 //! typecheck each file (`check_file`) and print the sorted diagnostics
-//! (`print_error_list`). See `hh/PORTING.md`.
+//! (`print_diagnostics_list`). See `hh/PORTING.md`.
 //!
 //! The command line is parsed by `main.rs` into [`Flags`]; [`make_tcopt`]
 //! makes the options of them as `parse_options` does. The other modes of
@@ -227,23 +227,11 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         // These are set specifically for single type check
         use_legacy_experimental_feature_config: false,
         allow_unstable_features: true,
-        // The remainder are set by the command line options
-        disable_xhp_element_mangling: flags.disable_xhp_element_mangling,
-        enable_xhp_class_modifier: flags.enable_xhp_class_modifier,
-        interpret_soft_types_as_like_types: flags.interpret_soft_types_as_like_types,
-        keep_user_attributes: flags.keep_user_attributes,
         auto_namespace_map: flags
             .auto_namespace_map
             .clone()
             .unwrap_or_else(|| default.po.auto_namespace_map.clone()),
-        deregister_php_stdlib: flags
-            .deregister_attributes
-            .unwrap_or(default.po.deregister_php_stdlib),
         everything_sdt: true,
-        allowed_decl_fixme_codes: flags.allowed_decl_fixme_codes.clone().unwrap_or_default(),
-        disallow_non_annotated_memoize: flags.disallow_non_annotated_memoize,
-        treat_non_annotated_memoize_as_kbic: flags.treat_non_annotated_memoize_as_kbic,
-        // These don't have command-line flags: their defaults.
         ..default.po.clone()
     };
     // `Global_options.set ~po ... Global_options.default` (on the default,
@@ -254,21 +242,12 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         tco_log_inference_constraints: flags
             .log_inference_constraints
             .unwrap_or(default.tco_log_inference_constraints),
-        tco_timeout: flags.timeout.unwrap_or(default.tco_timeout),
         allowed_fixme_codes_strict: flags.allowed_fixme_codes_strict.clone().unwrap_or_default(),
         tco_skip_hierarchy_checks: flags.skip_hierarchy_checks,
         tco_skip_tast_checks: flags.skip_tast_checks,
         tco_strict_contexts: flags.strict_contexts,
         tco_like_casts: false,
-        log_levels: flags.log_levels.clone(),
-        glean_reponame: flags.glean_reponame.clone(),
-        tco_skip_check_under_dynamic: flags.skip_check_under_dynamic,
         tco_global_access_check_enabled: flags.enable_global_access_check,
-        tco_meth_caller_only_public_visibility: flags.meth_caller_only_public_visibility,
-        tco_explicit_consistent_constructors: flags.explicit_consistent_constructors,
-        tco_require_types_class_consts: flags.require_types_class_consts,
-        tco_type_printer_fuel: flags.type_printer_fuel,
-        tco_profile_top_level_definitions: flags.profile_top_level_definitions,
         tco_allow_all_files_for_module_declarations: flags.allow_all_files_for_module_declarations,
         tco_loop_iteration_upper_bound: flags.loop_iteration_upper_bound,
         ..default
@@ -280,11 +259,6 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         tcopt
             .tco_legacy_experimental_features
             .insert(crate::typechecker_options::EXPERIMENTAL_SUPPORTDYNAMIC_TYPE_HINT.to_string());
-    }
-    if flags.consider_type_const_enforceable {
-        tcopt.tco_legacy_experimental_features.insert(
-            crate::typechecker_options::EXPERIMENTAL_CONSIDER_TYPE_CONST_ENFORCEABLE.to_string(),
-        );
     }
     tcopt.tco_custom_error_config = flags
         .custom_error_config_path
@@ -326,35 +300,33 @@ pub fn install(ctx: &Arc<Ctx>) {
     diagnostics::set_code_agnostic_fixme(ctx.tco.code_agnostic_fixme);
 }
 
-/// `parse_name_and_decl` (the parsing half: `parse_and_name`): parses each
-/// file, which records its parse errors and its fixmes, and gives the AST to
-/// the AST provider. The shallow declarations are already in the `Ctx`;
-/// then the classes of each file are folded (`Decl.make_env`).
-///
-/// (`Naming_global.ndecl_file_and_get_conflict_files` is not called: it
-/// only binds the names in the reverse naming table and returns the conflict
-/// files, which the OCaml ignores here; the names are bound by
-/// `Ctx::declare_file`.)
+/// Records the parsing diagnostics and fixmes for each file and provides its AST.
+fn parse_and_name(ctx: &Arc<Ctx>, files: &[relative_path::T]) {
+    for fn_ in files {
+        diagnostics::run_in_context(fn_.clone(), || {
+            let popt = crate::provider_context::get_popt(ctx).clone();
+            let contents = ctx
+                .files
+                .get(pos::RelativePath::from(fn_))
+                .unwrap_or_default();
+            let parsed_file = crate::full_fidelity_ast::defensive_program(
+                None, None, None, None, popt, fn_, &contents,
+            );
+            crate::ast_provider::provide_ast_hint(
+                ctx,
+                fn_,
+                parsed_file.ast,
+                crate::ast_provider::ParseType::Full,
+            );
+        })
+    }
+}
+
+/// Collect the parsing and declaration diagnostics. The caller has already
+/// bound names through `Ctx::declare_file` and populated the shallow declarations.
 pub fn parse_name_and_decl(ctx: &Arc<Ctx>, files: &[relative_path::T]) -> diagnostics::T {
-    let (errors, ()) = diagnostics::do_(None, || {
-        for fn_ in files {
-            diagnostics::run_in_context(fn_.clone(), || {
-                let popt = crate::provider_context::get_popt(ctx).clone();
-                let contents = ctx
-                    .files
-                    .get(pos::RelativePath::from(fn_))
-                    .unwrap_or_default();
-                let parsed_file = crate::full_fidelity_ast::defensive_program(
-                    None, None, None, None, popt, fn_, &contents,
-                );
-                crate::ast_provider::provide_ast_hint(
-                    ctx,
-                    fn_,
-                    parsed_file.ast,
-                    crate::ast_provider::ParseType::Full,
-                );
-            })
-        }
+    let (diagnostics, ()) = diagnostics::do_(None, || {
+        parse_and_name(ctx, files);
         // Relative_path.Map.iter files_info ~f:(fun fn _ ->
         //     Decl.make_env ~sh:Shared_mem.Uses ctx fn)
         let mut files_info: Vec<&relative_path::T> = files.iter().collect();
@@ -364,24 +336,23 @@ pub fn parse_name_and_decl(ctx: &Arc<Ctx>, files: &[relative_path::T]) -> diagno
             crate::decl::make_env(ctx, fn_);
         }
     });
-    errors
+    diagnostics
 }
 
 /// `check_file`: typechecks each file, and merges its diagnostics into
-/// `errors`.
+/// `diagnostics`.
 pub fn check_file(
     ctx: &Arc<Ctx>,
-    errors: diagnostics::T,
+    mut diagnostics: diagnostics::T,
     files: &[relative_path::T],
 ) -> diagnostics::T {
-    let mut errors = errors;
     for fn_ in files {
         let full_ast = crate::ast_provider::get_ast(true, ctx, fn_);
-        let (new_errors, _tast) =
+        let (new_diagnostics, _tast) =
             crate::typing_check_job::calc_errors_and_tast(ctx, None, fn_, full_ast);
-        errors = diagnostics::merge(errors, new_errors);
+        diagnostics = diagnostics::merge(diagnostics, new_diagnostics);
     }
-    errors
+    diagnostics
 }
 
 /// `print_error format ?oc l`: renders `l` in `format` on `oc`.
@@ -405,32 +376,32 @@ pub fn print_error(
     let _ = oc.write_all(formatter(&absolute_errors).as_bytes());
 }
 
-/// `write_error_list format errors oc max_errors`: the sorted diagnostics
+/// `write_diagnostics_list format diagnostics oc max_errors`: the sorted diagnostics
 /// (at most `max_errors` of them) and the summary of `format` on `oc`, or
 /// `No errors`. This is the output of the batch mode (`--batch-files`),
 /// with which the test suites are run. Returns whether there were errors
 /// (`Diagnostics.has_errors`).
-pub fn write_error_list(
+pub fn write_diagnostics_list(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     oc: &mut dyn std::io::Write,
     max_errors: Option<usize>,
 ) -> bool {
-    let has_errors = diagnostics::has_errors(None, &errors);
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    let (shown_errors, dropped_errors) = match max_errors {
-        Some(max_errors) => errors.split_at(max_errors.min(errors.len())),
-        None => (&errors[..], &[][..]),
+    let has_errors = diagnostics::has_errors(None, &diagnostics);
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    let (shown_diagnostics, dropped_diagnostics) = match max_errors {
+        Some(max_errors) => diagnostics_list.split_at(max_errors.min(diagnostics_list.len())),
+        None => (&diagnostics_list[..], &[][..]),
     };
-    if !errors.is_empty() {
-        for e in shown_errors {
+    if !diagnostics_list.is_empty() {
+        for e in shown_diagnostics {
             print_error(format, oc, e);
         }
         if let Some(summary) = diagnostics::format_summary(
             format,
-            errors.len() as isize,
+            diagnostics_list.len() as isize,
             0,
-            Some(dropped_errors.len() as isize),
+            Some(dropped_diagnostics.len() as isize),
             max_errors.map(|n| n as isize),
         ) {
             let _ = oc.write_all(summary.as_bytes());
@@ -442,30 +413,30 @@ pub fn write_error_list(
     has_errors
 }
 
-/// `print_error_list format errors max_errors`: as [`write_error_list`],
+/// `print_diagnostics_list format diagnostics max_errors`: as [`write_diagnostics_list`],
 /// but the diagnostics and the summary go to stderr, and `No errors` to
 /// stdout. Returns whether there were errors (`Diagnostics.has_errors`).
-pub fn print_error_list(
+pub fn print_diagnostics_list(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     max_errors: Option<usize>,
 ) -> bool {
-    let has_errors = diagnostics::has_errors(None, &errors);
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    let (shown_errors, dropped_errors) = match max_errors {
-        Some(max_errors) => errors.split_at(max_errors.min(errors.len())),
-        None => (&errors[..], &[][..]),
+    let has_errors = diagnostics::has_errors(None, &diagnostics);
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    let (shown_diagnostics, dropped_diagnostics) = match max_errors {
+        Some(max_errors) => diagnostics_list.split_at(max_errors.min(diagnostics_list.len())),
+        None => (&diagnostics_list[..], &[][..]),
     };
-    if !errors.is_empty() {
+    if !diagnostics_list.is_empty() {
         let mut stderr = Stderr;
-        for e in shown_errors {
+        for e in shown_diagnostics {
             print_error(format, &mut stderr, e);
         }
         if let Some(summary) = diagnostics::format_summary(
             format,
-            errors.len() as isize,
+            diagnostics_list.len() as isize,
             0,
-            Some(dropped_errors.len() as isize),
+            Some(dropped_diagnostics.len() as isize),
             max_errors.map(|n| n as isize),
         ) {
             output_string_stderr(summary.as_bytes());
@@ -477,13 +448,13 @@ pub fn print_error_list(
     has_errors
 }
 
-/// `print_errors format errors max_errors`
-pub fn print_errors(
+/// `print_diagnostics format diagnostics max_errors`
+pub fn print_diagnostics(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     max_errors: Option<usize>,
 ) -> bool {
-    print_error_list(format, errors, max_errors)
+    print_diagnostics_list(format, diagnostics, max_errors)
 }
 
 // `Stdlib.stderr` is a buffered channel, flushed when the program exits after
@@ -681,25 +652,20 @@ mod tests {
     #[test]
     fn config_wins_over_flags() {
         let t = tcopt(Flags {
-            keep_user_attributes: true,
-            enable_global_access_check: true,
-            meth_caller_only_public_visibility: false,
+            allowed_fixme_codes_strict: Some([1234].into_iter().collect()),
             ..with_config(&[
-                "keep_user_attributes=false",
+                "allowed_fixme_codes_strict=4321",
                 "meth_caller_only_public_visibility=false",
                 "meth_caller_only_public_visibility=true",
             ])
         });
-        assert!(!t.po.keep_user_attributes);
         assert!(t.tco_meth_caller_only_public_visibility);
-        assert!(t.tco_global_access_check_enabled);
+        assert_eq!(t.allowed_fixme_codes_strict, [4321].into_iter().collect());
         // What a key does not set stays as the flag set it.
         let t = tcopt(Flags {
-            keep_user_attributes: true,
             strict_contexts: false,
             ..Flags::default()
         });
-        assert!(t.po.keep_user_attributes);
         assert!(!t.tco_strict_contexts);
     }
 
@@ -709,11 +675,9 @@ mod tests {
     fn experimental_features_after_the_config() {
         let t = tcopt(Flags {
             enable_supportdyn_hint: true,
-            consider_type_const_enforceable: true,
-            ..with_config(&["enable_experimental_tc_features=upcast_expression"])
+            ..with_config(&["enable_experimental_tc_features=experimental_consider_type_const_enforceable"])
         });
         let features = &t.tco_legacy_experimental_features;
-        assert!(features.contains("upcast_expression"));
         assert!(features.contains(crate::typechecker_options::EXPERIMENTAL_SUPPORTDYNAMIC_TYPE_HINT));
         assert!(features.contains(
             crate::typechecker_options::EXPERIMENTAL_CONSIDER_TYPE_CONST_ENFORCEABLE

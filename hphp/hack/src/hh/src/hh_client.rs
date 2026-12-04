@@ -42,8 +42,7 @@
 //!   `with` arm ([`set_interrupt_catch`]: `[DecompressZhhdg] ...` on stdout,
 //!   or `handle_exn_and_exit`); elsewhere `Exit.exit Interrupted`, as `main`
 //!   and the toplevel do (exit 130).
-//! - `Hack_event_logger` is a stub in the OSS build (and compiled with `port`
-//!   only here): its calls are not made.
+//! - `Hack_event_logger` is a stub in the OSS build.
 //! - `Lwt_utils.run_main f` is `f()`.
 //! - `Daemon.check_entry_point` and `Startup_initializer.init` do nothing:
 //!   the Rust server layer does not fork daemons, and the OSS
@@ -89,19 +88,26 @@ use crate::server_progress;
 use crate::sys_utils;
 
 pub fn init_event_logger(
-    _root: &path::T,
-    _command: &HeavyCommand,
-    _init_id: &str,
-    _from: &str,
-    _config: &server_config::T,
-    _local_config: &server_local_config::T,
+    root: &path::T,
+    command: &HeavyCommand,
+    init_id: &str,
+    from: &str,
+    config: &server_config::T,
+    local_config: &server_local_config::T,
 ) {
-    // `Hack_event_logger.client_init ~init_id ~from ~is_interactive:(Client_args.is_interactive command)
-    // ~custom_columns:(Client_command.get_custom_telemetry_data command) root`, then
-    // `set_hhconfig_version (Server_config.version config |> Config_file.version_to_string_opt)`,
-    // `set_rollout_group local_config.rollout_group` and
-    // `set_rollout_flags (Server_local_config_load.to_rollout_flags local_config)`: no-ops in
-    // the OSS build (see the module documentation).
+    crate::hack_event_logger::client_init(
+        crate::agent_session_id::get().as_deref(),
+        init_id,
+        from,
+        client_args::is_interactive(command),
+        &client_command::get_custom_telemetry_data(command),
+        root,
+    );
+    crate::hack_event_logger::set_hhconfig_version(
+        config_file::version_to_string_opt(None, &server_config::version(config)).as_deref(),
+    );
+    crate::hack_event_logger::set_rollout_group(local_config.rollout_group.as_deref());
+    crate::hack_event_logger::set_rollout_flags(&crate::server_local_config_load::to_rollout_flags(local_config));
 }
 
 fn apply_agent_error_format(
@@ -359,6 +365,9 @@ pub fn exec_command_with_config(command: HeavyCommand, init_proc_stack: Vec<Stri
         Err(e) => uncaught_exception(exception::wrap(e)),
     };
     init_event_logger(&root, &command, &init_id, &from, &config, &local_config);
+    if local_config.inject_agent_help && client_args::is_interactive(&command) {
+        crate::client_agent_help::inject_if_needed();
+    }
     for fetch in qe_fetches.borrow().iter() {
         log_qe_fetch(fetch);
     }

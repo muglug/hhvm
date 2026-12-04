@@ -1248,16 +1248,9 @@ mod typeconst_analysis {
         lines.join("\n\n")
     }
 
-    fn find_trie_for(state: &State, class_name: &str) -> Option<trie::T> {
-        let State {
-            root,
-            analysis: T { tries, .. },
-        } = state;
-        if class_name == root.root_name {
-            Some(root.root_trie.clone())
-        } else {
-            tries.get(class_name).map(|(_, trie)| trie.clone())
-        }
+    // Named projections have their own trie, even when they name the active class.
+    fn find_class_trie<'a>(state: &'a State, class_name: &str) -> Option<&'a trie::T> {
+        state.analysis.tries.get(class_name).map(|(_, trie)| trie)
     }
 
     // -- Helpers -------------------------------------------------------------
@@ -1745,8 +1738,8 @@ mod typeconst_analysis {
                         let class_name = id_and_tys.0.id_ref().as_str().to_string();
                         let paths = vec![Path::Class(ty.clone(), class_name.clone(), path.clone())];
                         let state = add_paths(state, paths, env);
-                        let status_opt = find_trie_for(&state, &class_name)
-                            .and_then(|trie| trie::find_path(&trie, &path));
+                        let status_opt = find_class_trie(&state, &class_name)
+                            .and_then(|trie| trie::find_path(trie, &path));
                         (state, status_opt)
                     }
                     _ => {
@@ -1941,8 +1934,9 @@ mod typeconst_analysis {
                         None => {}
                         Some(folded_class) => {
                             // Find the existing trie for this class if it exists
-                            let class_trie =
-                                find_trie_for(&state, &class_name).unwrap_or_else(trie::empty);
+                            let class_trie = find_class_trie(&state, &class_name)
+                                .cloned()
+                                .unwrap_or_else(trie::empty);
                             // Add the path with the class as [this]
                             let class_root = Root {
                                 root_name: class_name.clone(),

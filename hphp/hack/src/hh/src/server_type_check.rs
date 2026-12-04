@@ -141,8 +141,7 @@ fn add_old_decls(
 ) -> RPMap<versioned_names::T> {
     let add_old_names = |filename: &relative_path::T, new_names: &file_info::Names| {
         let old_names =
-            // TODO(T298623016): Populate old hashes independently of remote fetching.
-            if provider_context::get_tcopt(ctx).tco_remote_old_decl_fetching_include_non_class {
+            if crate::typechecker_options::must_populate_old_decl_hashes(provider_context::get_tcopt(ctx)) {
                 match old_names_per_file.get(filename) {
                     None => file_info::old_names::empty(),
                     Some(old_names) => old_names.clone(),
@@ -166,11 +165,10 @@ fn add_old_decls(
         .collect()
 }
 
-/// This pushes all [phase] errors in errors, that aren't in [files],
-/// to the errors-file.
-fn push_errors_outside_files_to_errors_file(errors: &Diag, files: &RPSet) {
-    let typing_errors_not_in_files_to_check =
-        diagnostics::fold_errors(Some(true), errors, vec![], |path, error, mut acc| {
+/// Push diagnostics for paths outside `files` to the errors file.
+fn push_diagnostics_outside_files_to_errors_file(diagnostics: &Diag, files: &RPSet) {
+    let typing_diagnostics_not_in_files_to_check =
+        diagnostics::fold_errors(Some(true), diagnostics, vec![], |path, error, mut acc| {
             if files.contains(path) {
                 acc
             } else {
@@ -179,11 +177,11 @@ fn push_errors_outside_files_to_errors_file(errors: &Diag, files: &RPSet) {
             }
         });
     // (The OCaml conses, so its list is in the reverse order of the fold.)
-    let typing_errors_not_in_files_to_check: Vec<_> =
-        typing_errors_not_in_files_to_check.into_iter().rev().collect();
-    let typing_errors_not_in_files_to_check =
-        diagnostics::from_file_diagnostic_list(typing_errors_not_in_files_to_check);
-    errors_write::report(&typing_errors_not_in_files_to_check);
+    let typing_diagnostics_not_in_files_to_check: Vec<_> =
+        typing_diagnostics_not_in_files_to_check.into_iter().rev().collect();
+    let typing_diagnostics_not_in_files_to_check =
+        diagnostics::from_file_diagnostic_list(typing_diagnostics_not_in_files_to_check);
+    errors_write::report(&typing_diagnostics_not_in_files_to_check);
 }
 
 /// `indexing genv env to_check cgroup_steps`
@@ -230,7 +228,6 @@ struct NamingResult {
     naming_table: naming_table::T,
     /// When hash tracking is enabled, has entries for each file
     /// [add_old_decls] may ask for. Empty when tracking is disabled.
-    /// TODO(T298623016): Populate this independently of remote fetching.
     old_names_per_file: RPMap<file_info::old_names::T>,
     telemetry: telemetry::T,
 }
@@ -243,7 +240,6 @@ struct NamingResult {
 /// the global reverse naming table.
 /// When hash tracking is enabled, returns old names and winning declaration
 /// hashes captured before these updates.
-/// TODO(T298623016): Populate these hashes independently of remote fetching.
 ///
 /// The "winner" in case of duplicate definitions? All filenames involved in any
 /// duplicate definition were stored by the caller in [env.failed_parsing], and
@@ -267,8 +263,7 @@ fn do_naming(
     let start_t = gettimeofday();
 
     let old_names_per_file =
-        // TODO(T298623016): Populate old hashes independently of remote fetching.
-        if provider_context::get_tcopt(ctx).tco_remote_old_decl_fetching_include_non_class {
+        if crate::typechecker_options::must_populate_old_decl_hashes(provider_context::get_tcopt(ctx)) {
             server_incremental::get_old_names_batch(ctx, &env.naming_table, defs_per_file_parsed)
         } else {
             RPMap::new()
@@ -448,7 +443,7 @@ fn do_type_checking(
             typecheck_with_prefetch,
         );
     let typing_check_service::Result {
-        diagnostics: errorl_,
+        diagnostics: new_diagnostics,
         warnings_saved_state: mergebase_warning_hashes,
         telemetry,
     } = typing_result;
@@ -498,7 +493,7 @@ fn do_type_checking(
     // as soon as they're discovered.
     let rechecked: std::collections::BTreeSet<relative_path::T> =
         files_checked.iter().cloned().collect();
-    let diagnostics = diagnostics::incremental_update(diagnostics, errorl_, &rechecked);
+    let diagnostics = diagnostics::incremental_update(diagnostics, new_diagnostics, &rechecked);
     let full_check_done = needs_recheck.is_empty();
     let total_rechecked_count = files_checked.len() as isize;
     TypeCheckingResult {
@@ -867,15 +862,15 @@ fn type_check_core(
         }
     };
 
-    // The errors file must accumulate ALL errors. The call below to [do_type_checking ~files_to_check]
-    // will report all errors in [files_to_check].
-    // But there might be other errors in [env.diagnostics] from a previous round of typecheck,
+    // The errors file must accumulate ALL diagnostics. The call below to [do_type_checking ~files_to_check]
+    // will report all diagnostics in [files_to_check].
+    // But there might be other diagnostics in [env.diagnostics] from a previous round of typecheck,
     // but which aren't in the current fanout i.e. not in [files_to_check]. We must report those too.
     // It remains open for discussion whether the user-experience would be better to have these
-    // not-in-fanout errors reported here before the typecheck starts, or later after the typecheck
+    // not-in-fanout diagnostics reported here before the typecheck starts, or later after the typecheck
     // has finished. We'll report them here for now.
     if do_errors_file {
-        push_errors_outside_files_to_errors_file(&diagnostics, &to_recheck);
+        push_diagnostics_outside_files_to_errors_file(&diagnostics, &to_recheck);
     }
     // And what about the files in [files_to_check] which we were going to typecheck but then
     // the typecheck got interrupted  and they were returned from [do_typechecking] as [needs_recheck]?
@@ -1404,7 +1399,7 @@ mod tests {
                     .map(crate::user_diagnostic::to_absolute)
                     .collect();
             let mut out = vec![];
-            crate::server_main::print_error_list(&mut out, false, &error_list);
+            crate::server_main::print_diagnostics(&mut out, false, &error_list);
             let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
             unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
             eprintln!(

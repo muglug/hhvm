@@ -65,6 +65,13 @@ use crate::diagnostics_helpers;
 pub struct Errors(Vec<Diagnostic>);
 
 impl Errors {
+    #[cfg(feature = "port")]
+    fn publish(self) {
+        for diagnostic in self.0 {
+            crate::diagnostics::add_diagnostic(diagnostic);
+        }
+    }
+
     /// `Diagnostics.add_diagnostic (X.to_user_diagnostic error)`, for the
     /// structured errors (`Naming_error`, `Nast_check_error`, ...).
     pub fn add(&mut self, error: impl Into<NamingPhaseError>) {
@@ -209,7 +216,7 @@ fn visitor<'a>(ctx: &'a Ctx, def: &'a nast::Def) -> Vec<Box<dyn nast_visitor::Ha
     handlers
 }
 
-/// `Nast_check.def`, then what `Typing_toplevel` runs of `Nast_init_check`.
+/// `Nast_check.def`.
 fn def<'a>(ctx: &'a Ctx, def: &'a nast::Def, errors: &mut Errors) {
     // `(visitor ctx)#go_def ctx d`
     let mut visitor = nast_visitor::IterWith {
@@ -227,10 +234,19 @@ fn def<'a>(ctx: &'a Ctx, def: &'a nast::Def, errors: &mut Errors) {
         errors,
     };
     stateful_visitor.on_def(def);
+}
 
-    // `Typing_class.class_wellformedness_checks`
-    if let nast::Def::Class(c) = def {
-        nast_init_check::class_(ctx, c, errors);
+#[cfg(feature = "port")]
+pub(crate) fn check_named_def(ctx: &Ctx, d: &nast::Def) {
+    let mut errors = Errors::default();
+    def(ctx, d, &mut errors);
+    errors.publish();
+}
+
+#[cfg(feature = "port")]
+pub(crate) fn check_named_program(ctx: &Ctx, program: &nast::Program) {
+    for d in get_defs(program) {
+        check_named_def(ctx, d);
     }
 }
 
@@ -287,6 +303,10 @@ fn run_checks(ctx: &Ctx, program: &nast::Program) -> Vec<Diagnostic> {
     let mut errors = Errors::default();
     for d in get_defs(program) {
         def(ctx, d, &mut errors);
+        // The standalone checker has no typing environment for class initialization.
+        if let nast::Def::Class(c) = d {
+            nast_init_check::class_without_typing_env(ctx, c, &mut errors);
+        }
     }
     errors.0
 }

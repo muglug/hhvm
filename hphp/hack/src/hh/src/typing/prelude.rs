@@ -1389,20 +1389,24 @@ thread_local! {
 
 /// Wrap the code you'd like to profile with `hh_time` annotations, e.g.,
 ///
-///      hh_time('start');
-///      // Expensive to typecheck code
-///      hh_time('stop');
+/// ```hack
+/// hh_time('start');
+/// // Expensive to typecheck code
+/// hh_time('stop');
+/// ```
 ///
 ///    `hh_time` admits an optional tag parameter to allow for multiple timings in
 ///    the same file.
 ///
-///      hh_time('start', 'Timing 1');
-///      // Expensive to typecheck code
-///      hh_time('stop', 'Timinig 1');
+/// ```hack
+/// hh_time('start', 'Timing 1');
+/// // Expensive to typecheck code
+/// hh_time('stop', 'Timinig 1');
 ///
-///      hh_time('start', 'Timing 2');
-///      // Some more expensive to typecheck code
-///      hh_time('stop', 'Timinig 2');
+/// hh_time('start', 'Timing 2');
+/// // Some more expensive to typecheck code
+/// hh_time('stop', 'Timinig 2');
+/// ```
 ///
 ///    Limitation: Timings are not scoped, so multiple uses of the same tag
 ///    with `hh_time('start', tag)` will overwrite the beginning time of the
@@ -2923,7 +2927,7 @@ pub(crate) fn make_a_local_of(
             if matches!(
                 &og.1,
                 aast::Expr(_, _, aast::Expr_::Id(id)) if id.1.starts_with(':')
-            ) && env::get_tcopt(env).tco_xhp_attribute_reads_not_refined =>
+            ) =>
         {
             // Each read calls `getAttribute`, which may return something else
             None
@@ -2991,7 +2995,7 @@ pub(crate) fn make_a_local_of_tast(
             if matches!(
                 converted(&og.1),
                 Some(aast::Expr_::Id(id)) if id.1.starts_with(':')
-            ) && env::get_tcopt(env).tco_xhp_attribute_reads_not_refined =>
+            ) =>
         {
             // Each read calls `getAttribute`, which may return something else
             None

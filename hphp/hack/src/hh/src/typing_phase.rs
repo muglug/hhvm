@@ -3131,12 +3131,16 @@ pub fn localize_no_subst(env: &mut Env, ignore_errors: bool, ty: &DeclTy) -> (Ty
 pub fn localize_fun_type_no_subst(
     fun_type: &DeclFunType,
     env: &mut Env,
+    use_pos: &Pos,
     ignore_errors: bool,
 ) -> (TyErr, FunType) {
     let (env_err, ty) = localize_no_subst(
         env,
         ignore_errors,
-        &DeclTy::new(R::none(), DeclTy_::Tfun(Box::new(fun_type.clone()))),
+        &DeclTy::new(
+            R::witness_from_decl(pos::BPos::from(use_pos)),
+            DeclTy_::Tfun(Box::new(fun_type.clone())),
+        ),
     );
     let Ty(_, node) = ty;
     match unwrap_node(node) {

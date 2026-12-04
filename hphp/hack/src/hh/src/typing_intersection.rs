@@ -278,13 +278,17 @@ pub fn negate_type(env: &mut Env, r: Reason, ty: &Ty, approx: utils::Approx) -> 
 
 /// Decompose nullable types into unions with null
 ///
-///       decompose_nullable ?A = null | A
-///       decompose_nullable ?(A | ?B) = null | A | B
+/// ```text
+/// decompose_nullable ?A = null | A
+/// decompose_nullable ?(A | ?B) = null | A | B
+/// ```
 ///
 ///   The implementation has the side-effect of flattening unions if the type is
 ///   nullable, e.g.,
 ///
-///     decompose_optional ?(A | (B | C)) = null | A | B | C
+/// ```text
+/// decompose_optional ?(A | (B | C)) = null | A | B | C
+/// ```
 fn decompose_nullable(ty: Ty) -> Ty {
     fn has_option(ty: &Ty) -> bool {
         match get_node(ty) {

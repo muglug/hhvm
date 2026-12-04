@@ -136,6 +136,7 @@ mod tests {
         let class_name = "Classy";
         let mut pass = ElabShapeFieldNamePass {
             current_class: Some(Rc::new(class_name.to_string())),
+            in_trait: false,
         };
         let mut elem = Expr_::Shape(vec![ShapeExprField::SFField(
             ShapeFieldName::SFclassConst(
@@ -169,6 +170,7 @@ mod tests {
         let class_name = "Classy";
         let mut pass = ElabShapeFieldNamePass {
             current_class: Some(Rc::new(class_name.to_string())),
+            in_trait: false,
         };
         let mut elem = ShapeFieldInfo {
             optional: Default::default(),

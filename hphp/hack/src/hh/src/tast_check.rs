@@ -239,11 +239,7 @@ fn visitor_<'a>(ctx: &Arc<Ctx>, record_warnings: bool) -> tast_visitor::IterWith
             None
         },
         hierarchy_check(enum_check::handler()),
-        if tcopt.tco_check_duplicate_enum_values {
-            hierarchy_check(enum_duplicate_value_check::handler())
-        } else {
-            None
-        },
+        hierarchy_check(enum_duplicate_value_check::handler()),
         if tcopt.tco_populate_dead_unsafe_cast_heap {
             Some(remove_dead_unsafe_casts_patch_location_collection_handler())
         } else {

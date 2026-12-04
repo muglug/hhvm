@@ -3486,7 +3486,44 @@ fn expr_shape_with_splats(
         let trailing = simple_of(pending);
         type_elems.push(trailing);
     }
-    let (_, result_ty) = crate::typing_shape_normalize::splat(None, r.clone(), type_elems, env);
+    // Merge static rows separately if dynamic is a sound alternative for the whole result.
+    let splat =
+        |elems, env: &mut Env| crate::typing_shape_normalize::splat(None, r.clone(), elems, env).1;
+    let mut static_env = env.clone();
+    let mut has_like_splat = false;
+    let static_elems = type_elems
+        .iter()
+        .map(|ty| {
+            match crate::typing_dynamic_utils::try_strip_dynamic(
+                None,
+                Some(true),
+                &mut static_env,
+                ty,
+            ) {
+                Some(stripped) if !crate::typing_defs::is_nothing(&stripped) => {
+                    has_like_splat = true;
+                    stripped
+                }
+                _ => ty.clone(),
+            }
+        })
+        .collect();
+    let dynamic = make_type::dynamic(r.clone());
+    let result_ty = if has_like_splat
+        && type_elems
+            .iter()
+            .all(|ty| sub_type::is_dynamic_aware_sub_type(env, ty, &dynamic))
+    {
+        let ty = splat(static_elems, &mut static_env);
+        if crate::typing_utils::is_nothing(&static_env, &ty) {
+            splat(type_elems, env)
+        } else {
+            *env = static_env;
+            make_type::locl_like(r.clone(), ty)
+        }
+    } else {
+        splat(type_elems, env)
+    };
     // Validate the literal field keys, which the fold above skipped. The
     // non-splat branch below does the same; without this, key errors (e.g.
     // a class-const key naming a missing constant) go unreported once a

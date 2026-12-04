@@ -446,7 +446,7 @@ pub struct TuplePredicate {
 }
 
 /// Represents the predicate of a type switch, i.e. in the expression
-/// ```
+/// ```hack
 /// if ($x is Bool) { ... } else { ... }
 /// ```
 ///
@@ -467,7 +467,7 @@ pub struct TypePredicate(pub Reason, pub TypePredicate_);
 /// A shape may specify whether or not fields are required. For example, consider
 /// this typedef:
 ///
-/// ```
+/// ```hack
 /// type ShapeWithOptionalField = shape(?'a' => ?int);
 /// ```
 ///
@@ -781,6 +781,10 @@ pub mod t_shape_field {
 
     pub type T = TshapeFieldName;
 
+    pub fn make(declared: TshapeFieldName) -> T {
+        declared
+    }
+
     pub fn pos(x: &T) -> PosOrDecl {
         match x {
             TshapeFieldName::TSFregexGroup(PosString(p, _))
@@ -807,7 +811,7 @@ pub mod t_shape_field {
     }
 
     pub fn of_ast(convert_pos: impl Fn(&Pos) -> PosOrDecl, x: &ast_defs::ShapeFieldName) -> T {
-        match x {
+        make(match x {
             ast_defs::ShapeFieldName::SFlitStr((p, s)) => {
                 TshapeFieldName::TSFlitStr(PosByteString(convert_pos(p), s.clone()))
             }
@@ -823,7 +827,7 @@ pub mod t_shape_field {
                     PosString(convert_pos(pconst), const_.clone()),
                 )
             }
-        }
+        })
     }
 
     /// This ignores positions!
