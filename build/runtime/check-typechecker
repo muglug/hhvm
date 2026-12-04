@@ -1,0 +1,12 @@
+set -euo pipefail
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+touch "$root/.hhconfig"
+echo 'function greeting(): string { return "hello"; }' > "$root/library.hack"
+echo 'function message(): string { return greeting(); }' > "$root/main.hack"
+hh check "$root"
+echo 'function message(): int { return greeting(); }' > "$root/main.hack"
+status=0
+hh check "$root" > "$root/diagnostics" || status=$?
+cat "$root/diagnostics"
+[[ "$status" == 1 ]] && grep -Fq 'Typing[4110]' "$root/diagnostics" || exit 1

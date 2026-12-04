@@ -1,6 +1,6 @@
 # ARM64 HHVM runtime
 
-A tag such as `hhvm-runtime-v1` on a commit of `muglug/hhvm` master starts **Publish ARM64 HHVM runtime**. GitHub authenticates with OIDC. AWS CodeBuild compiles HHVM on ARM64 and publishes the Ubuntu-based image to private ECR in the HHVM builds account. The image contains the HHVM binary and its runtime libraries. Applications supply their own bytecode, configuration and entrypoint.
+A tag such as `hhvm-runtime-v1` on a commit of `muglug/hhvm` master starts **Publish ARM64 HHVM runtime**. GitHub authenticates with OIDC. AWS CodeBuild compiles HHVM and the Rust Hack typechecker from the same revision on ARM64 and publishes them to private ECR in the HHVM builds account. The Ubuntu image provides `hhvm` and `hh check`, including the checker's built-in Hack declarations. Applications supply their own bytecode, configuration and entrypoint.
 
 ```sh
 git tag hhvm-runtime-v1 <commit>
@@ -14,6 +14,7 @@ ARG HHVM_IMAGE
 FROM ${HHVM_IMAGE} AS compiler
 WORKDIR /src
 COPY app/ ./
+RUN hh check /src
 RUN mkdir /repo && hhvm --hphp --input-dir /src --output-dir /repo
 
 FROM ${HHVM_IMAGE}

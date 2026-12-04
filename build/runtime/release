@@ -25,7 +25,7 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
     python3 build/runtime/check-build-limit.py "$project"
   fi
   id=$(aws codebuild start-build --project-name "$project" --source-version "$commit" \
-    --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
+    --timeout-in-minutes-override 180 --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
   echo "AWS CodeBuild: $id"
   while true; do
     status=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].buildStatus' --output text)
