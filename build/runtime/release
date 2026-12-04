@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Invoked by a serialized tag workflow using the build project's AWS role.
+set -euo pipefail
+[[ "$GITHUB_REF_NAME" =~ ^hhvm-runtime-v[1-9][0-9]{0,8}$ ]]
+commit=$(git rev-parse 'HEAD^{commit}')
+relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...master" --jq .status)
+[[ "$relation" == identical || "$relation" == ahead ]]
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+account=$(aws sts get-caller-identity --query Account --output text)
+[[ "$account" =~ ^[0-9]{12}$ ]]
+lookup() {
+  aws ecr describe-images --repository-name hhvm-runtime \
+    --image-ids "imageTag=git-$commit" --query 'imageDetails[0].imageDigest' --output text
+}
+if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
+  if ! grep -q '(ImageNotFoundException)' "$RUNNER_TEMP/ecr-error"; then
+    cat "$RUNNER_TEMP/ecr-error" >&2
+    exit 1
+  fi
+  project=hhvm-runtime
+  troubleshooting_account=${RUNTIME_TROUBLESHOOTING_ACCOUNT:-}
+  if [[ "$troubleshooting_account" =~ ^[0-9]{12}$ && "$troubleshooting_account" == "$account" ]]; then
+    echo "Monthly build count check is suspended for AWS account $account."
+  else
+    python3 build/runtime/check-build-limit.py "$project"
+  fi
+  # The release workflow serializes reservations and launches across tags.
+  attempt="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  aws logs create-log-stream --log-group-name /hhvm/runtime/attempts \
+    --log-stream-name "$(date -u +%Y-%m)/$attempt"
+  registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+  sed -e "s/@REVISION@/$commit/g" -e "s/@REGISTRY@/$registry/g" build/runtime/ec2-bootstrap > "$RUNNER_TEMP/bootstrap"
+  id=$(aws ec2 run-instances --launch-template 'LaunchTemplateName=hhvm-runtime-arm64,Version=$Latest' \
+    --client-token "$attempt" --count 1 --user-data "file://$RUNNER_TEMP/bootstrap" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=hhvm-runtime},{Key=Name,Value=$GITHUB_REF_NAME}]" \
+    --query 'Instances[0].InstanceId' --output text)
+  echo "EC2 worker: $id (CloudWatch /hhvm/runtime/ec2, stream $id)"
+  trap 'aws ec2 terminate-instances --instance-ids "$id" >/dev/null' EXIT
+  aws ec2 wait instance-exists --instance-ids "$id"
+  while true; do
+    state=$(aws ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+    case "$state" in
+      pending|running) sleep 30 ;;
+      shutting-down|terminated) break ;;
+      *) echo "Unexpected worker state $state" >&2; exit 1 ;;
+    esac
+  done
+  digest=$(lookup)
+fi
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+build/runtime/tag-release "$GITHUB_REF_NAME" "$digest"
+image="$account.dkr.ecr.$AWS_REGION.amazonaws.com/hhvm-runtime@$digest"
+jq -n --arg release "$GITHUB_REF_NAME" --arg commit "$commit" --arg image "$image" \
+  '{release: $release, commit: $commit, image: $image}' > "$RUNNER_TEMP/hhvm-runtime.json"
+printf 'Published ARM64 HHVM: `%s`\n' "$image" >> "$GITHUB_STEP_SUMMARY"

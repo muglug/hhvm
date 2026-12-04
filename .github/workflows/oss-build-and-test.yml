@@ -35,8 +35,6 @@ jobs:
             packages: gcc-15 g++-15
             lld: ""
     env:
-      HHVM_OSS_WORK_ROOT: ${{ runner.temp }}/hhvm-oss
-      HHVM_BIN: ${{ runner.temp }}/hhvm-oss/hhvm/hphp/hhvm/hhvm
       HHVM_OSS_BUILD_TOOLS: true
       HHVM_OSS_CMAKE_BUILD_TYPE: DebugOpt
       HHVM_OSS_C_COMPILER: ${{ matrix.compiler.cc }}
@@ -44,6 +42,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Set build paths
+        run: |
+          echo "HHVM_OSS_WORK_ROOT=$RUNNER_TEMP/hhvm-oss" >> "$GITHUB_ENV"
+          echo "HHVM_BIN=$RUNNER_TEMP/hhvm-oss/hhvm/hphp/hhvm/hhvm" >> "$GITHUB_ENV"
       - name: Verify native architecture
         run: test "$(uname -m)" = "${{ matrix.architecture.name }}"
       - name: Install and verify compiler
