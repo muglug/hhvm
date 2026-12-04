@@ -1,0 +1,7 @@
+version: 0.2
+env:
+  shell: bash
+phases:
+  build:
+    commands:
+      - RUNTIME_REVISION="$CODEBUILD_RESOLVED_SOURCE_VERSION" build/runtime/build-image

@@ -1,0 +1,112 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Build and publish the native ARM64 HHVM runtime
+Parameters:
+  ConsumerRoleArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: IAM roles in other accounts allowed to pull runtime images
+Conditions:
+  HasConsumers: !Not [!Equals [!Join [',', !Ref ConsumerRoleArns], '']]
+Resources:
+  Repository:
+    Type: AWS::ECR::Repository
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      RepositoryName: hhvm-runtime
+      RepositoryPolicyText: !If
+        - HasConsumers
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ConsumerPull
+              Effect: Allow
+              Principal: {AWS: !Ref ConsumerRoleArns}
+              Action: ['ecr:BatchCheckLayerAvailability', 'ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer']
+        - !Ref 'AWS::NoValue'
+      ImageTagMutability: IMMUTABLE_WITH_EXCLUSION
+      ImageTagMutabilityExclusionFilters:
+        - ImageTagMutabilityExclusionFilterType: WILDCARD
+          ImageTagMutabilityExclusionFilterValue: latest
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/codebuild/hhvm-runtime
+      RetentionInDays: 14
+  Worker:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: codebuild.amazonaws.com}
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}
+              ArnEquals: {'aws:SourceArn': !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/hhvm-runtime'}
+      Policies:
+        - PolicyName: PublishRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: ['ecr:BatchCheckLayerAvailability', 'ecr:BatchGetImage', 'ecr:CompleteLayerUpload', 'ecr:GetDownloadUrlForLayer', 'ecr:InitiateLayerUpload', 'ecr:PutImage', 'ecr:UploadLayerPart']
+                Resource: !GetAtt Repository.Arn
+  Project:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: hhvm-runtime
+      ServiceRole: !GetAtt Worker.Arn
+      Source:
+        Type: GITHUB
+        Location: https://github.com/muglug/hhvm.git
+        GitCloneDepth: 1
+        BuildSpec: build/runtime/buildspec.yml
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_LARGE
+        Image: aws/codebuild/amazonlinux-aarch64-standard:4.0
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: RUNTIME_REPOSITORY_URI
+            Value: !GetAtt Repository.RepositoryUri
+      LogsConfig:
+        CloudWatchLogs: {Status: ENABLED, GroupName: !Ref Logs}
+      Artifacts: {Type: NO_ARTIFACTS}
+      TimeoutInMinutes: 180
+      QueuedTimeoutInMinutes: 15
+      ConcurrentBuildLimit: 1
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 14400
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: {'token.actions.githubusercontent.com:aud': sts.amazonaws.com}
+              StringLike: {'token.actions.githubusercontent.com:sub': 'repo:muglug/hhvm:ref:refs/tags/hhvm-runtime-v*'}
+      Policies:
+        - PolicyName: StartAndMonitor
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds', 'codebuild:ListBuildsForProject']
+                Resource: !GetAtt Project.Arn
+              - Effect: Allow
+                Action: ecr:DescribeImages
+                Resource: !GetAtt Repository.Arn
+Outputs:
+  RepositoryUri: {Value: !GetAtt Repository.RepositoryUri}
+  ReleaseRoleArn: {Value: !GetAtt ReleaseRole.Arn}
+  WorkerRoleArn: {Value: !GetAtt Worker.Arn}

@@ -101,7 +101,7 @@ FIND_PACKAGE_HANDLE_STANDARD_ARGS(LibDwarf DEFAULT_MSG
 
 if (LIBDWARF_LIBRARIES AND LIBDWARF_INCLUDE_DIRS)
   set(CMAKE_REQUIRED_INCLUDES ${LIBDWARF_INCLUDE_DIRS})
-  set(CMAKE_REQUIRED_LIBRARIES ${LIBDWARF_LIBRARIES} ${LIBELF_LIBRARIES})
+  set(CMAKE_REQUIRED_LIBRARIES ${LIBDWARF_LIBRARIES} ${LIBELF_LIBRARIES} ${ZLIB_LIBRARIES})
 
   # libdwarf makes breaking changes occasionally and doesn't provide an easy
   # way to test for them. The following checks should detect the changes and
@@ -130,7 +130,7 @@ if (LIBDWARF_LIBRARIES AND LIBDWARF_INCLUDE_DIRS)
       #include <cstddef>
       int dwarfCallback(const char * a, int b, Dwarf_Unsigned c,
         Dwarf_Unsigned d, Dwarf_Unsigned e, Dwarf_Unsigned f,
-        Dwarf_Unsigned * g, Dwarf_Ptr h, int * i) {}
+        Dwarf_Unsigned * g, Dwarf_Ptr h, int * i) { return 0; }
       int main() { ${init}(${params}); return 0; }" DW_CONST)
       if (DW_CONST)
         set(LIBDWARF_CONST_NAME 1)

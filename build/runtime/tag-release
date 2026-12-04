@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Run under the release workflow's concurrency group, after the image checks pass.
+set -euo pipefail
+release=$1
+digest=$2
+[[ "$release" =~ ^hhvm-runtime-v[1-9][0-9]{0,8}$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+repo=hhvm-runtime
+tags=$(aws ecr list-images --repository-name "$repo" --filter tagStatus=TAGGED --query imageIds --output json)
+manifest=$(mktemp)
+trap 'rm -f "$manifest"' EXIT
+aws ecr batch-get-image --repository-name "$repo" --image-ids "imageDigest=$digest" --output json |
+  jq -ej --arg digest "$digest" '.images[] | select(.imageId.imageDigest == $digest) | .imageManifest' > "$manifest"
+
+tag_image() {
+  local tag=$1
+  if jq -e --arg tag "$tag" --arg digest "$digest" \
+      'any(.[]; .imageTag == $tag and .imageDigest == $digest)' <<< "$tags" >/dev/null; then
+    return
+  fi
+  aws ecr put-image --repository-name "$repo" --image-manifest "file://$manifest" \
+    --image-digest "$digest" --image-tag "$tag" --query 'image.imageId' --output json
+}
+
+tag_image "$release"
+# Replaying an older release must not move latest backwards.
+highest=$(jq '[.[].imageTag | select(test("^hhvm-runtime-v[1-9][0-9]{0,8}$"))
+  | ltrimstr("hhvm-runtime-v") | tonumber] | max // 0' <<< "$tags")
+if (( ${release#hhvm-runtime-v} >= highest )); then
+  tag_image latest
+fi

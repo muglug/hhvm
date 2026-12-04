@@ -17,3 +17,6 @@ subdir = systemd-256.7
 [meson.setup_args]
 -Dstatic-libsystemd=true
 -Dprefix=/
+
+[debs]
+libsystemd-dev
