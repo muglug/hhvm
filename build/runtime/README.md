@@ -1,22 +1,27 @@
-# Release an ARM64 HHVM runtime for flags
+# ARM64 HHVM runtime
 
-Choose a commit on `muglug/hhvm` master and push a new numbered tag, for example:
+A tag such as `hhvm-runtime-v1` on a commit of `muglug/hhvm` master starts **Publish ARM64 HHVM runtime**. GitHub authenticates with OIDC. AWS CodeBuild compiles HHVM on ARM64 and publishes the Ubuntu-based image to private ECR in the HHVM builds account. The image contains the HHVM binary and its runtime libraries. Applications supply their own bytecode, configuration and entrypoint.
 
 ```sh
-git tag flags-runtime-v1 <commit>
-git push origin refs/tags/flags-runtime-v1
+git tag hhvm-runtime-v1 <commit>
+git push origin refs/tags/hhvm-runtime-v1
 ```
 
-The release action starts CodeBuild in the HHVM builds AWS project in Ohio. The worker compiles HHVM, runs the packaged binary and publishes the image to the website project's private ECR repository, `flags-hhvm`. The immutable image tag includes the full source commit. Re-running a release whose image already exists reuses its digest.
+The workflow summary and the `hhvm-runtime.json` artifact contain the digest-pinned image URI. ECR also provides the immutable tag `git-<full commit SHA>`. Releasing the same commit again reuses the published image. A consumer with ECR pull access can use the digest in both its compiler and runtime stages.
 
-The release workflow allows five AWS build starts per UTC calendar month. It reads CodeBuild history before starting a worker. Failed, stopped and retried builds each use one attempt. Reusing a published image uses none. When moving the worker, stop new builds in the old account and set the repository variable `RUNTIME_PRIOR_ATTEMPTS` to its UTC month and start count, for example `{"2026-12":1}`. Those attempts count toward the same limit and expire on month rollover. Each build times out after three hours. The HHVM builds project has a separate $20 monthly AWS spend limit.
+```Dockerfile
+ARG HHVM_IMAGE
+FROM ${HHVM_IMAGE} AS compiler
+WORKDIR /src
+COPY app/ ./
+RUN mkdir /repo && hhvm --hphp --input-dir /src --output-dir /repo
 
-During build troubleshooting, set the GitHub repository variable `RUNTIME_TROUBLESHOOTING_ACCOUNT` to the build account’s 12-digit ID to suspend its attempt limit. Delete the variable to restore the limit. AWS records every build and enforces the project's monthly spend limit throughout.
-
-A separate GitHub job commits that digest to `muglug/flags` main. Its existing deployment workflow compiles HHBC, tests the application and deploys the resulting app image. Release numbers increase monotonically. Revert the digest update in flags to roll back.
+FROM ${HHVM_IMAGE}
+COPY --from=compiler /repo/hhvm.hhbc /app/hhvm.hhbc
+```
 
 ## Infrastructure
 
-Deploy `build/runtime/stack.yml` in the build account with the website's account ID as `RuntimeRegistryAccount`. The stack creates the GitHub OIDC provider, release role, CodeBuild project, worker role and its log group. In the website account, grant the stack's worker role ECR push access on `flags-hhvm` and the release role `ecr:DescribeImages` there. The build project has no access to the website host or SQLite data.
+Deploy `build/runtime/stack.yml` in the build account with `CAPABILITY_IAM`. It uses the account’s GitHub OIDC provider and creates the `hhvm-runtime` CodeBuild project, its roles and log group, and an immutable private ECR repository of the same name. Set the GitHub repository variables `AWS_REGION` and `HHVM_RUNTIME_RELEASE_ROLE_ARN` (the stack’s `ReleaseRoleArn` output). Each cross-account consumer needs ECR pull permissions on both its IAM role and the repository policy.
 
-Set the HHVM repository variables `AWS_REGION`, `RUNTIME_BUILD_ROLE_ARN` and `RUNTIME_REGISTRY_ACCOUNT`. Restrict the GitHub environment `flags-runtime-promotion` to the `flags-runtime-v*` tag pattern. Its `FLAGS_RUNTIME_DEPLOY_KEY` secret is the private half of a write-enabled deploy key for the flags repository. Only trusted maintainers should be able to create release tags.
+Each build has a three-hour timeout. The default allowance is five starts per UTC calendar month. When moving the builder, record the old project's starts in `HHVM_RUNTIME_PRIOR_ATTEMPTS`, for example `{"2026-12":2}`. During troubleshooting, setting `RUNTIME_TROUBLESHOOTING_ACCOUNT` to the build account’s 12-digit ID suspends the attempt limit. Removing it restores the limit. The AWS project enforces its separate monthly spend cap.

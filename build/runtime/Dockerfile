@@ -19,4 +19,4 @@ LABEL org.opencontainers.image.source="https://github.com/muglug/hhvm" org.openc
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=compiler /tmp/runtime/lib/ /opt/hhvm/lib/
 COPY --from=compiler /tmp/runtime/hhvm /usr/local/bin/hhvm
-RUN echo /opt/hhvm/lib > /etc/ld.so.conf.d/flags-hhvm.conf && ldconfig && hhvm --version
+RUN echo /opt/hhvm/lib > /etc/ld.so.conf.d/hhvm.conf && ldconfig && hhvm --version

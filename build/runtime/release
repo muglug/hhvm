@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Invoked by a serialized tag workflow using the build project's AWS role.
 set -euo pipefail
-[[ "$GITHUB_REF_NAME" =~ ^flags-runtime-v[1-9][0-9]{0,8}$ ]]
+[[ "$GITHUB_REF_NAME" =~ ^hhvm-runtime-v[1-9][0-9]{0,8}$ ]]
 commit=$(git rev-parse 'HEAD^{commit}')
 relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...master" --jq .status)
 [[ "$relation" == identical || "$relation" == ahead ]]
-[[ "$commit" =~ ^[0-9a-f]{40}$ && "$RUNTIME_REGISTRY_ACCOUNT" =~ ^[0-9]{12}$ ]]
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+account=$(aws sts get-caller-identity --query Account --output text)
+[[ "$account" =~ ^[0-9]{12}$ ]]
 lookup() {
-  aws ecr describe-images --registry-id "$RUNTIME_REGISTRY_ACCOUNT" --repository-name flags-hhvm \
+  aws ecr describe-images --repository-name hhvm-runtime \
     --image-ids "imageTag=git-$commit" --query 'imageDetails[0].imageDigest' --output text
 }
 if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
@@ -15,12 +17,9 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
     cat "$RUNNER_TEMP/ecr-error" >&2
     exit 1
   fi
-  project=flags-hhvm-runtime
+  project=hhvm-runtime
   troubleshooting_account=${RUNTIME_TROUBLESHOOTING_ACCOUNT:-}
-  if [[ -n "$troubleshooting_account" ]]; then
-    account=$(aws sts get-caller-identity --query Account --output text)
-  fi
-  if [[ "$troubleshooting_account" =~ ^[0-9]{12}$ && "$troubleshooting_account" == "${account:-}" ]]; then
+  if [[ "$troubleshooting_account" =~ ^[0-9]{12}$ && "$troubleshooting_account" == "$account" ]]; then
     echo "Monthly build count check is suspended for AWS account $account."
   else
     python3 build/runtime/check-build-limit.py "$project"
@@ -39,5 +38,7 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
   digest=$(lookup)
 fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-echo "commit=$commit" >> "$GITHUB_OUTPUT"
-echo "digest=$digest" >> "$GITHUB_OUTPUT"
+image="$account.dkr.ecr.$AWS_REGION.amazonaws.com/hhvm-runtime@$digest"
+jq -n --arg release "$GITHUB_REF_NAME" --arg commit "$commit" --arg image "$image" \
+  '{release: $release, commit: $commit, image: $image}' > "$RUNNER_TEMP/hhvm-runtime.json"
+printf 'Published ARM64 HHVM: `%s`\n' "$image" >> "$GITHUB_STEP_SUMMARY"
