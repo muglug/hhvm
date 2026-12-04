@@ -1382,31 +1382,29 @@ fn class_type_param(env: &mut Env, ct: &[nast::Tparam]) -> Vec<tast::Tparam> {
 
 /// A static property's type must agree across the classes and instantiations sharing it.
 fn check_static_property_types(env: &Env, tc: &cls::T) {
+    fn add_error(env: &Env, pos: &PosOrDecl, mk_error: impl FnOnce(Pos) -> primary::T) {
+        if let Some(pos) = env::fill_in_pos_filename_if_in_current_decl(env, pos) {
+            add_primary(env, mk_error(pos));
+        }
+    }
+
     let tcopt = env::get_tcopt(env);
-    let ban_lsb_this = tcopt.tco_ban_lsb_this_in_generic_classes && !cls::tparams(tc).is_empty();
     let is_trait = ast_defs::is_c_trait(cls::kind(tc));
+    let ban_lsb_this =
+        typechecker_options::ban_lsb_this_in_generic_classes(tcopt) && !cls::tparams(tc).is_empty();
+    let in_shape_fields = typechecker_options::ban_this_in_non_lsb_static_shape_fields(tcopt);
+    let in_returns = typechecker_options::ban_this_in_non_lsb_static_function_return_types(tcopt);
     let class_pos = cls::pos(tc);
     for (_, prop) in cls::sprops(tc) {
         let ty = LazyLock::force(&prop.ce_type);
         let declared_here = prop.ce_origin == cls::name(tc);
         let lsb = typing_defs::get_ce_lsb(&prop);
         if !lsb && declared_here {
-            let this_pos = tutils::find_this_decl(
-                ty,
-                true,
-                tcopt.tco_ban_this_in_non_lsb_static_shape_fields,
-                tcopt.tco_ban_this_in_non_lsb_static_function_return_types,
-            );
-            if let Some(pos) =
-                this_pos.and_then(|p| env::fill_in_pos_filename_if_in_current_decl(env, &p))
-            {
-                add_primary(
-                    env,
-                    primary::T::StaticPropTypeThisNotLsb {
-                        pos,
-                        class_pos: class_pos.clone(),
-                    },
-                );
+            if let Some(this_pos) = tutils::find_this_decl(ty, true, in_shape_fields, in_returns) {
+                add_error(env, &this_pos, |pos| primary::T::StaticPropTypeThisNotLsb {
+                    pos,
+                    class_pos: class_pos.clone(),
+                });
             }
         }
         if is_trait {
@@ -1414,29 +1412,23 @@ fn check_static_property_types(env: &Env, tc: &cls::T) {
         }
         let var_ty_pos = Pos::from(decl_utils::get_pos(ty));
         if let Some(generic_pos) = tutils::contains_generic_decl(ty) {
-            if let Some(pos) = env::fill_in_pos_filename_if_in_current_decl(env, &generic_pos) {
-                add_primary(
-                    env,
-                    primary::T::StaticPropTypeGenericParam {
-                        pos,
-                        var_ty_pos,
-                        class_pos: class_pos.clone(),
-                    },
-                );
-            }
+            add_error(env, &generic_pos, |pos| {
+                primary::T::StaticPropTypeGenericParam {
+                    pos,
+                    var_ty_pos,
+                    class_pos: class_pos.clone(),
+                }
+            });
         } else if lsb && ban_lsb_this {
             if let Some(this_pos) = tutils::find_this_decl(ty, false, true, true) {
                 let pos = if declared_here { &this_pos } else { &class_pos };
-                if let Some(pos) = env::fill_in_pos_filename_if_in_current_decl(env, pos) {
-                    add_primary(
-                        env,
-                        primary::T::StaticPropTypeThisInGenericClass {
-                            pos,
-                            var_ty_pos,
-                            class_pos: class_pos.clone(),
-                        },
-                    );
-                }
+                add_error(env, pos, |pos| {
+                    primary::T::StaticPropTypeThisInGenericClass {
+                        pos,
+                        var_ty_pos,
+                        class_pos: class_pos.clone(),
+                    }
+                });
             }
         }
     }
@@ -2443,7 +2435,7 @@ fn class_wellformedness_checks(
     // copied to the use site of a trait.
     let (user_attributes, file_attrs) =
         env::run_with_no_self(env, |env| check_class_attributes(env, c));
-    crate::nast_check::nast_init_check::class_with_env(env, c);
+    crate::nast_check::nast_init_check::class_(env, c);
     check_tests_bypass_visibility_on_internal_class(env, c);
     check_class_type_parameters_add_constraints(env, c, tc);
     check_hint_wellformedness_in_class(env, c, parents);

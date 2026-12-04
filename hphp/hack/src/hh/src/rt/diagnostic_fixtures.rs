@@ -206,7 +206,7 @@ pub fn warning(
 }
 
 /// What `hh_single_type_check --batch-files` writes for these diagnostics in
-/// this format (`write_error_list`): each of them, then the summary, or
+/// this format (`write_diagnostics_list`): each of them, then the summary, or
 /// `No errors` (there is no `--max-errors` in the suites).
 pub fn single_type_check_output(
     format: oxidized::diagnostics::Format,

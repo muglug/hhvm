@@ -334,9 +334,7 @@ pub fn get_old_and_new_defs_in_files(
     let mut acc = RPMap::new();
     for path in files {
         let old_names =
-            // TODO(T298623016): When remote_old_decl_fetching_include_non_class
-            // is disabled, old_names_per_file is empty; use the names-only
-            // fallback until hash population is unconditional.
+            // When hash population is disabled, use the names-only fallback.
             match old_names_per_file.get(path) {
                 Some(old_names) => Some(old_names.clone()),
                 None => naming_table::get_file_info(old_naming_table, path)
@@ -362,7 +360,7 @@ pub fn get_old_and_new_defs_in_files(
 }
 
 /// If the only things that would change about file analysis are positions,
-/// we're not going to recheck it, and positions in its error list might
+/// we're not going to recheck it, and positions in its diagnostics list might
 /// become stale. Look if any of those positions refer to files that have
 /// actually changed and add them to files to recheck.
 ///
@@ -370,7 +368,7 @@ pub fn get_old_and_new_defs_in_files(
 /// in them could have changed.
 ///
 /// `diagnostics`: Current global diagnostic list
-fn add_files_with_stale_errors(
+pub fn add_files_with_stale_diagnostics(
     ctx: &Arc<Ctx>,
     reparsed: &RPSet,
     diagnostics: &Diag,
@@ -404,14 +402,14 @@ pub fn resolve_files(ctx: &Arc<Ctx>, reparsed: &RPSet, env: &Env, fanout: &fanou
         });
         let to_recheck = dep_set::union(&dependent_on_files, to_recheck);
         let files_to_recheck = naming_provider::get_files(ctx, &to_recheck);
-        let files_with_errors_to_recheck = {
-            let files_with_errors: RPSet = diagnostics::get_failed_files(&env.diagnostics)
+        let files_with_diagnostics_to_recheck = {
+            let files_with_diagnostics: RPSet = diagnostics::get_failed_files(&env.diagnostics)
                 .into_iter()
                 .collect();
             let files_to_recheck_if_errors = naming_provider::get_files(ctx, to_recheck_if_errors);
-            files_with_errors.intersection(files_to_recheck_if_errors)
+            files_with_diagnostics.intersection(files_to_recheck_if_errors)
         };
-        let files = files_to_recheck.union(files_with_errors_to_recheck);
+        let files = files_to_recheck.union(files_with_diagnostics_to_recheck);
         hh_logger::log(&format!(
             "{}:\n{}",
             if files.len() <= 10 {
@@ -439,9 +437,9 @@ pub fn get_files_to_recheck(
     diagnostics: &Diag,
 ) -> RPSet {
     let files = resolve_files(ctx, reparsed, env, fanout);
-    // We want to also recheck files that have typing errors referring to files that were
-    // reparsed, since positions in those errors can be now stale.
-    add_files_with_stale_errors(ctx, reparsed, diagnostics, files)
+    // We want to also recheck files that have typing diagnostics referring to files that were
+    // reparsed, since positions in those diagnostics can be now stale.
+    add_files_with_stale_diagnostics(ctx, reparsed, diagnostics, files)
 }
 
 #[cfg(test)]

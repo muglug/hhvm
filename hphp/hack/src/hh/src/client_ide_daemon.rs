@@ -147,7 +147,7 @@ struct CommonState {
 
 /// The identity of a `Diagnostics.t` (what `phys_equal` compares): the
 /// entry it was computed for and the computation (see
-/// [`get_user_facing_errors`]).
+/// [`get_user_facing_diagnostics`]).
 type DiagnosticsIdentity = (usize, u64);
 
 #[derive(Clone)]
@@ -738,18 +738,18 @@ fn update_file_ctx(
     Rc<RefCell<Option<DiagnosticsIdentity>>>,
 ) {
     let istate = restore_hhi_root_if_necessary(istate);
-    let (iopen_files, entry, published_errors) = update_file(&istate.iopen_files, document);
+    let (iopen_files, entry, published_diagnostics) = update_file(&istate.iopen_files, document);
     let ctx = make_singleton_ctx(&istate.icommon, &entry);
-    (IState { iopen_files, ..istate }, ctx, entry, published_errors)
+    (IState { iopen_files, ..istate }, ctx, entry, published_diagnostics)
 }
 
-/// We avoid showing typing errors if there are parsing errors.
+/// We avoid showing typing diagnostics if there are parsing errors.
 ///
 /// Also gives the identity of the result (what `phys_equal` tells apart in
 /// `Code_action`): the AST errors of an entry are computed once; its TAST
-/// errors are the value stored in the entry, whose identity is
+/// diagnostics are the value stored in the entry, whose identity is
 /// `Entry::all_diagnostics_generation`.
-fn get_user_facing_errors(
+fn get_user_facing_diagnostics(
     ctx: &provider_context::T,
     error_filter: &tast_provider::ErrorFilter,
     entry: &Arc<Entry>,
@@ -759,16 +759,16 @@ fn get_user_facing_errors(
     let entry_id = Arc::as_ptr(entry) as usize;
     if diagnostics::has_no_errors(None, &ast_errors) {
         let tast_provider::ComputeTastAndErrors {
-            diagnostics: all_errors,
+            diagnostics: all_diagnostics,
             ..
         } = tast_provider::compute_tast_and_errors_quarantined(ctx, entry, error_filter);
-        // The errors stored in the entry, by whoever computed them last (a
+        // The diagnostics stored in the entry, by whoever computed them last (a
         // code action computes the TAST too): their identity changes with
         // every new computation, as the OCaml value's.
         let id = entry
             .all_diagnostics_generation
             .load(std::sync::atomic::Ordering::Relaxed);
-        (all_errors, (entry_id, id))
+        (all_diagnostics, (entry_id, id))
     } else {
         (ast_errors, (entry_id, 0))
     }
@@ -782,7 +782,7 @@ fn get_diagnostics_for_path(istate: &IState, path: &RelativePath) -> diagnostics
     let entry_opt = match (disk_content_opt, cached_entry_opt) {
         (None, _) => {
             // if the disk file is absent (e.g. it was deleted prior to the user closing it),
-            // then we naturally can't compute errors for it.
+            // then we naturally can't compute diagnostics for it.
             None
         }
         (Some(disk_content), Some(OpenFileState { entry, .. }))
@@ -794,13 +794,13 @@ fn get_diagnostics_for_path(istate: &IState, path: &RelativePath) -> diagnostics
             } =>
         {
             // file on disk was the same as what we currently have in the entry, and
-            // the entry very likely already has errors computed for it, so as an optimization
-            // we'll re-use errors from that entry.
+            // the entry very likely already has diagnostics computed for it, so as an optimization
+            // we'll re-use diagnostics from that entry.
             Some(Arc::clone(entry))
         }
         (Some(disk_content), _) => {
             // file on disk is different from what we have in the entry, e.g. because the
-            // user closed a modified file, so compute errors from the disk content.
+            // user closed a modified file, so compute diagnostics from the disk content.
             Some(provider_context::make_entry(
                 path.clone(),
                 EntryContents::ProvidedContents(disk_content.into()),
@@ -809,14 +809,14 @@ fn get_diagnostics_for_path(istate: &IState, path: &RelativePath) -> diagnostics
     };
     match entry_opt {
         None => {
-            // file couldn't be read off disk (maybe absent); therefore, by definition, no errors
+            // file couldn't be read off disk (maybe absent); therefore, by definition, no diagnostics
             diagnostics::EMPTY
         }
         Some(entry) => {
-            // Here we'll get either cached errors from the cached entry, or will recompute errors
-            // from the partially cached entry, or will compute errors from the file on disk.
+            // Here we'll get either cached diagnostics from the cached entry, or will recompute diagnostics
+            // from the partially cached entry, or will compute diagnostics from the file on disk.
             let ctx = make_singleton_ctx(&istate.icommon, &entry);
-            get_user_facing_errors(&ctx, &istate.error_filter, &entry).0
+            get_user_facing_diagnostics(&ctx, &istate.error_filter, &entry).0
         }
     }
 }
@@ -825,10 +825,10 @@ fn path_to_relative_path(path: &path::T) -> RelativePath {
     relative_path::create_detect_prefix(&path::to_string(path))
 }
 
-/// The errors of a file, sorted, with their hashes.
-fn error_hashes(errors: diagnostics::T) -> Vec<(client_ide_message::FinalizedDiagnostic, isize)> {
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    errors
+/// The diagnostics of a file, sorted, with their hashes.
+fn diagnostic_hashes(diagnostics: diagnostics::T) -> Vec<(client_ide_message::FinalizedDiagnostic, isize)> {
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    diagnostics_list
         .iter()
         .map(|err| {
             (
@@ -836,14 +836,6 @@ fn error_hashes(errors: diagnostics::T) -> Vec<(client_ide_message::FinalizedDia
                 user_diagnostic::hash_diagnostic_for_saved_state(err),
             )
         })
-        .collect()
-}
-
-/// `Diagnostics.sort_and_finalize`
-fn sort_and_finalize(errors: diagnostics::T) -> Vec<client_ide_message::FinalizedDiagnostic> {
-    diagnostics::get_sorted_diagnostic_list(None, errors)
-        .iter()
-        .map(user_diagnostic::to_absolute)
         .collect()
 }
 
@@ -987,8 +979,8 @@ fn handle_request(
         }
         (State::Initialized(istate), M::DidClose(file_path)) => {
             let path = path_to_relative_path(&file_path);
-            let errors = get_diagnostics_for_path(&istate, &path);
-            let diagnostics = error_hashes(errors)
+            let diagnostics = get_diagnostics_for_path(&istate, &path);
+            let diagnostics = diagnostic_hashes(diagnostics)
                 .into_iter()
                 .map(client_ide_message::diagnostic_of_finalized_error_without_related_hints)
                 .collect();
@@ -1005,7 +997,7 @@ fn handle_request(
             (State::DuringInit(dstate), Ok(Response::Unit))
         }
         (State::Initialized(istate), M::DidOpenOrChange(document)) => {
-            let (iopen_files, _entry, _errors) = update_file(&istate.iopen_files, &document);
+            let (iopen_files, _entry, _diagnostics) = update_file(&istate.iopen_files, &document);
             (
                 State::Initialized(IState { iopen_files, ..istate }),
                 Ok(Response::Unit),
@@ -1013,10 +1005,10 @@ fn handle_request(
         }
         // Pull diagnostics
         (State::Initialized(istate), M::Diagnostics(document)) => {
-            let (istate, ctx, entry, published_errors_ref) = update_file_ctx(istate, &document);
-            let (errors, identity) = get_user_facing_errors(&ctx, &istate.error_filter, &entry);
-            *published_errors_ref.borrow_mut() = Some(identity);
-            let diagnostics = crate::ide_diagnostics::convert(&ctx, &entry, error_hashes(errors));
+            let (istate, ctx, entry, published_diagnostics_ref) = update_file_ctx(istate, &document);
+            let (diagnostics, identity) = get_user_facing_diagnostics(&ctx, &istate.error_filter, &entry);
+            *published_diagnostics_ref.borrow_mut() = Some(identity);
+            let diagnostics = crate::ide_diagnostics::convert(&ctx, &entry, diagnostic_hashes(diagnostics));
             (State::Initialized(istate), Ok(Response::Diagnostics(diagnostics)))
         }
         // Document Symbol
@@ -1098,7 +1090,7 @@ fn handle_request_initialized(istate: IState, message: M) -> HandleResult {
                         let (istate, single_file_positions) = document_list.iter().fold(
                             (istate, client_ide_message::UriMap::new()),
                             |(istate, accum), document| {
-                                let (istate, ctx, _entry, _errors) = update_file_ctx(istate, document);
+                                let (istate, ctx, _entry, _diagnostics) = update_file_ctx(istate, document);
                                 let stringified_path = path::to_string(&document.file_path);
                                 let filename = relative_path::create_detect_prefix(&stringified_path);
                                 let single_file_pos: Vec<crate::pos::Absolute> =
@@ -1135,7 +1127,7 @@ fn handle_request_initialized(istate: IState, message: M) -> HandleResult {
         }
         // textDocument/rename
         M::Rename(document, pos, new_name, document_list) => {
-            let (istate, ctx, entry, _errors) = update_file_ctx(istate, &document);
+            let (istate, ctx, entry, _diagnostics) = update_file_ctx(istate, &document);
             let (istate, result) = provider_utils::respect_but_quarantine_unsaved_changes(&ctx, || {
                 match crate::server_find_refs::go_from_file_ctx_with_symbol_definition(&ctx, &entry, &pos) {
                     None => (istate, client_ide_message::RenameResult::NotRenameablePosition),
@@ -1164,7 +1156,7 @@ fn handle_request_initialized(istate: IState, message: M) -> HandleResult {
                         let (istate, single_file_patches) = document_list.iter().fold(
                             (istate, vec![]),
                             |(istate, accum), document| {
-                                let (istate, ctx, _entry, _errors) = update_file_ctx(istate, document);
+                                let (istate, ctx, _entry, _diagnostics) = update_file_ctx(istate, document);
                                 let filename =
                                     relative_path::create_detect_prefix(&path::to_string(&document.file_path));
                                 let single_file_patches = crate::server_rename::go_for_single_file(
@@ -1266,7 +1258,7 @@ fn handle_request_initialized(istate: IState, message: M) -> HandleResult {
                         let (istate, single_file_refs) = document_list.iter().fold(
                             (istate, client_ide_message::UriMap::new()),
                             |(istate, accum), document| {
-                                let (istate, ctx, _entry, _errors) = update_file_ctx(istate, document);
+                                let (istate, ctx, _entry, _diagnostics) = update_file_ctx(istate, document);
                                 let stringified_path = path::to_string(&document.file_path);
                                 let filename = relative_path::create_detect_prefix(&stringified_path);
                                 let single_file_ref = crate::server_find_refs::to_absolute(
@@ -1395,36 +1387,36 @@ fn handle_request_initialized(istate: IState, message: M) -> HandleResult {
         }
         // Code actions (refactorings, quickfixes)
         M::CodeAction(document, range) => {
-            let (istate, ctx, entry, published_errors_ref) = update_file_ctx(istate, &document);
+            let (istate, ctx, entry, published_diagnostics_ref) = update_file_ctx(istate, &document);
             let results = provider_utils::respect_but_quarantine_unsaved_changes(&ctx, || {
                 crate::code_actions::code_actions_services::go(&ctx, &istate.error_filter, &entry, &range)
             });
-            // We'll take this opportunity to make sure we've returned the latest errors.
-            // Why only return errors from didOpen,didChange,didClose,codeAction, and not also all
-            // the other methods like "hover" which might have recomputed TAST+errors? -- simplicity,
+            // We'll take this opportunity to make sure we've returned the latest diagnostics.
+            // Why only return diagnostics from didOpen,didChange,didClose,codeAction, and not also all
+            // the other methods like "hover" which might have recomputed TAST+diagnostics? -- simplicity,
             // mainly -- it's simpler to perform+handle this logic in just a few places rather than
             // everywhere, and also because codeAction is called so frequently (e.g. upon changing
             // tabs) that it's the best opportunity we have.
-            let (errors, identity) = get_user_facing_errors(&ctx, &istate.error_filter, &entry);
-            let published = *published_errors_ref.borrow();
-            let errors_opt = match published {
-                Some(published_errors) if published_errors == identity => {
-                    // If the previous errors we returned are physically equal, that's an indication
-                    // that the entry's TAST+errors hasn't been recomputed since last we returned errors
+            let (diagnostics, identity) = get_user_facing_diagnostics(&ctx, &istate.error_filter, &entry);
+            let published = *published_diagnostics_ref.borrow();
+            let diagnostics_opt = match published {
+                Some(published_diagnostics) if published_diagnostics == identity => {
+                    // If the previous diagnostics we returned are physically equal, that's an indication
+                    // that the entry's TAST+diagnostics hasn't been recomputed since last we returned diagnostics
                     // back to clientLsp, so no need to do anything.
                     // And we actively WANT to do nothing in this case, since codeAction is called so frequently --
-                    // e.g. every time the caret moves -- and we wouldn't want errors to be republished that
+                    // e.g. every time the caret moves -- and we wouldn't want diagnostics to be republished that
                     // frequently.
                     None
                 }
                 Some(_) | None => {
-                    // [Some _] -> the TAST+errors has changed since we last returned them.
-                    // [None] -> we don't have a record of previous errors returned back to clientLsp.
-                    *published_errors_ref.borrow_mut() = Some(identity);
-                    Some(sort_and_finalize(errors))
+                    // [Some _] -> the TAST+diagnostics has changed since we last returned them.
+                    // [None] -> we don't have a record of previous diagnostics returned back to clientLsp.
+                    *published_diagnostics_ref.borrow_mut() = Some(identity);
+                    Some(diagnostics::sort_and_finalize(diagnostics))
                 }
             };
-            (State::Initialized(istate), Ok(Response::CodeAction(results, errors_opt)))
+            (State::Initialized(istate), Ok(Response::CodeAction(results, diagnostics_opt)))
         }
         // Code action resolve (refactorings, quickfixes)
         M::CodeActionResolve {
@@ -1772,6 +1764,8 @@ pub fn daemon_main(
         verbose_to_stderr,
         error_filter,
         client_lsp_log_fn: _,
+        // Rust receives daemon requests on a channel with either engine setting.
+        lwt_libev_engine: _,
     } = args;
     // (`Startup_initializer.init ()`, `Printexc.record_backtrace true`.)
     install_quiet_panic_hook();

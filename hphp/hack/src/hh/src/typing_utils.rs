@@ -1429,20 +1429,20 @@ pub fn run_on_intersection<E, A>(
     mut f: impl FnMut(&mut E, &Ty) -> A,
     tyl: &[Ty],
 ) -> Vec<A> {
-    let resl_errors: Vec<(A, diagnostics::T)> = tyl
+    let resl_diagnostics: Vec<(A, diagnostics::T)> = tyl
         .iter()
         .map(|ty| {
-            let (errors, result) = diagnostics::do_(None, || f(env, ty));
-            (result, errors)
+            let (diagnostics, result) = diagnostics::do_(None, || f(env, ty));
+            (result, diagnostics)
         })
         .collect();
-    let valid: Vec<bool> = resl_errors
+    let valid: Vec<bool> = resl_diagnostics
         .iter()
-        .map(|(_, err)| diagnostics::has_no_errors(None, err))
+        .map(|(_, diagnostics)| diagnostics::has_no_errors(None, diagnostics))
         .collect();
     // Always merge warnings from all branches so they're not lost
-    for (_, err) in &resl_errors {
-        let warnings_only = diagnostics::filter(err.clone(), |_path, error| {
+    for (_, diagnostics) in &resl_diagnostics {
+        let warnings_only = diagnostics::filter(diagnostics.clone(), |_path, error| {
             match error.severity {
                 Severity::Warning { .. } => true,
                 Severity::Err => false,
@@ -1451,18 +1451,21 @@ pub fn run_on_intersection<E, A>(
         diagnostics::merge_into_current(warnings_only);
     }
     if valid.iter().any(|valid| *valid) {
-        resl_errors
+        resl_diagnostics
             .into_iter()
             .zip(valid)
             .filter_map(|((result, _), valid)| if valid { Some(result) } else { None })
             .collect()
     } else {
-        for (_, err) in &resl_errors {
+        for (_, diagnostics) in &resl_diagnostics {
             diagnostics::merge_into_current(diagnostics::filter_out_warnings(
-                err.clone(),
+                diagnostics.clone(),
             ));
         }
-        resl_errors.into_iter().map(|(result, _)| result).collect()
+        resl_diagnostics
+            .into_iter()
+            .map(|(result, _)| result)
+            .collect()
     }
 }
 

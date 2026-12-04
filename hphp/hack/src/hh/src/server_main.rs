@@ -577,15 +577,18 @@ pub fn possibly_save_naming_table(env: &server_env::Env, genv: &Genv) {
     }
 }
 
-/// What `Program.run_once_and_exit` prints on `oc` of the diagnostics
-/// `error_list`: the JSON with `output_json` (`--json`), the deduplicated
-/// and sorted list otherwise.
-pub fn print_error_list(
+/// Write the diagnostics from `Program.run_once_and_exit` in the requested format.
+pub fn print_diagnostics(
     oc: &mut dyn std::io::Write,
     output_json: bool,
-    error_list: &[user_diagnostic::T<crate::pos::Absolute, crate::pos::Absolute>],
+    diagnostics: &[user_diagnostic::T<crate::pos::Absolute, crate::pos::Absolute>],
 ) {
-    server_error::print_error_list(oc, None, output_json, Some(Format::Raw), error_list, None)
+    let passed = !diagnostics
+        .iter()
+        .any(|d| matches!(d.severity, user_diagnostic::Severity::Err));
+    server_error::print_diagnostics(
+        oc, None, output_json, Some(Format::Raw), diagnostics, passed, None, None,
+    )
 }
 
 /// The status `Program.run_once_and_exit` exits with: 1 if there is an
@@ -615,7 +618,7 @@ pub fn run_once_and_exit(options: &server_args::Options, env: CheckModeEnv) -> !
     {
         let stdout = std::io::stdout();
         let mut out = std::io::BufWriter::new(stdout.lock());
-        print_error_list(&mut out, server_args::json_mode(options), &error_list);
+        print_diagnostics(&mut out, server_args::json_mode(options), &error_list);
     }
     // (`Worker_controller.force_quit_all ()`: there are no workers.)
     let error_code = exit_code(options, has_errors);
@@ -2139,7 +2142,7 @@ mod tests {
 
     fn printed(json: bool, l: &[fx::FinalizedDiagnostic]) -> String {
         let mut out = vec![];
-        print_error_list(&mut out, json, l);
+        print_diagnostics(&mut out, json, l);
         String::from_utf8(out).unwrap()
     }
 

@@ -129,7 +129,7 @@ fn go_no_errors() {
     assert_eq!(res, "Exit_status.No_error");
 }
 
-/// Without an error format and not interactive, `Server_error.print_error_list`
+/// Without an error format and not interactive, `Server_error.print_diagnostics`
 /// prints the errors and the exit code is 2.
 #[test]
 fn go_errors_not_interactive() {
@@ -138,7 +138,7 @@ fn go_errors_not_interactive() {
         let a = file("a.php");
         let ds = vec![err(&a, 3, "three"), err(&a, 1, "one")];
         let mut expected = vec![];
-        server_error::print_error_list(&mut expected, None, false, None, &ds, None);
+        server_error::print_diagnostics(&mut expected, None, false, None, &ds, false, None, None);
         let es = go(status(ds, 0), None, false, false, false, None);
         format!(
             "{}|{}",
@@ -229,7 +229,7 @@ fn go_json() {
         let a = file("a.php");
         let ds = vec![err(&a, 3, "e")];
         let mut expected = vec![];
-        server_error::print_error_list(&mut expected, None, true, Some(Format::Raw), &ds, None);
+        server_error::print_diagnostics(&mut expected, None, true, Some(Format::Raw), &ds, false, None, None);
         let es = go(status(ds, 0), Some(Format::Raw), true, true, false, None);
         format!(
             "{}|{}",

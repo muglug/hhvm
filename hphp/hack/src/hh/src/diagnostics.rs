@@ -14,7 +14,7 @@
 //!
 //! OCaml keeps the error accumulator in global refs. Here:
 //!
-//! - The accumulator (`error_map`, `accumulate_errors`, `current_file`,
+//! - The accumulator (`diagnostics_map`, `accumulate_errors`, `current_file`,
 //!   `current_span`, `in_lazy_decl`, ...) and the three fixme hooks are
 //!   **thread local**: one file is checked on one thread. A new thread starts
 //!   in the state an OCaml process starts in.
@@ -49,14 +49,6 @@
 //!     Err(err) => f2(env, err),
 //! }
 //! ```
-//!
-//! # Not ported
-//!
-//! What only the server, the client or the IDE use: `finalized_diagnostic`
-//! and what is defined on it (`sort_and_finalize`, `to_string`,
-//! `FinalizedErrorSet`), `ErrorSet`, `convert_errors_to_string`,
-//! `as_telemetry`, `as_telemetry_summary`, the derived `hash_diagnostic`,
-//! `show`/`pp`, and of `Fixme_provider`: `UnusedFixmes` (in `server_rename`).
 
 use std::backtrace::Backtrace;
 use std::cell::RefCell;
@@ -86,7 +78,7 @@ use oxidized::warnings_saved_state_impl::WarningsSavedState;
 use relative_path::RelativePath;
 use crate::fixme_provider;
 
-/// `Diagnostics.t`: the errors of each file.
+/// `Diagnostics.t`: the diagnostics of each file.
 ///
 /// The lists are OCaml lists, element 0 being the head.
 pub type T = Diagnostics;
@@ -284,9 +276,9 @@ struct State {
     get_hh_fixme_pos: FixmePosFn,
     get_disallowed_fixme_pos: FixmePosFn,
     get_ignore_pos: FixmePosFn,
-    /// The lists are in the order the errors were added in: the reverse of
+    /// The lists are in the order the diagnostics were added in: the reverse of
     /// the OCaml lists.
-    error_map: BTreeMap<RelativePath, Vec<Diagnostic>>,
+    diagnostics_map: BTreeMap<RelativePath, Vec<Diagnostic>>,
     accumulate_errors: bool,
     /// Are we in the middle of folding a decl? ("lazy" means it happens
     /// on-demand during the course of the typecheck, rather than all
@@ -312,7 +304,7 @@ impl State {
             get_hh_fixme_pos: Rc::new(fixme_provider::get_hh_fixme_pos),
             get_disallowed_fixme_pos: Rc::new(fixme_provider::get_disallowed_fixme_pos),
             get_ignore_pos: Rc::new(fixme_provider::get_ignore_pos),
-            error_map: BTreeMap::new(),
+            diagnostics_map: BTreeMap::new(),
             accumulate_errors: false,
             in_lazy_decl: false,
             depth: 0,
@@ -322,7 +314,7 @@ impl State {
 }
 
 thread_local! {
-    /// The global refs of `diagnostics/diagnostics.ml` (`error_map`,
+    /// The global refs of `diagnostics/diagnostics.ml` (`diagnostics_map`,
     /// `accumulate_errors`, `current_file`, ...), one set per worker process
     /// in OCaml. Here one set per thread: a file is checked on one thread, so
     /// what a thread accumulates is what a worker would.
@@ -463,27 +455,27 @@ fn files_t_to_list(x: T) -> Vec<Diagnostic> {
 
 /// Values constructed here should not be used with incremental mode.
 /// See assert in incremental_update.
-pub fn from_diagnostic_list(errors: Vec<Diagnostic>) -> T {
+pub fn from_diagnostic_list(diagnostics: Vec<Diagnostic>) -> T {
     let mut map = T::new();
-    if !errors.is_empty() {
-        map.insert(RelativePath::EMPTY, errors);
+    if !diagnostics.is_empty() {
+        map.insert(RelativePath::EMPTY, diagnostics);
     }
     map
 }
 
 /// Get most recently-ish added error.
 ///
-/// `error_map` is the accumulator, whose lists are the reverse of the OCaml
+/// `diagnostics_map` is the accumulator, whose lists are the reverse of the OCaml
 /// ones: the last element of the OCaml list is the first one here. (Which
 /// makes this the error that was added *first* to the greatest file, in OCaml
 /// as well.)
-fn get_last(error_map: &BTreeMap<RelativePath, Vec<Diagnostic>>) -> Option<&Diagnostic> {
+fn get_last(diagnostics_map: &BTreeMap<RelativePath, Vec<Diagnostic>>) -> Option<&Diagnostic> {
     // If this map has more than one element, we pick an arbitrary file.
     // Because of that, we might not end up with the most recent error and
     // generate a less-specific error message. This should be rare.
-    match error_map.last_key_value() {
+    match diagnostics_map.last_key_value() {
         None => None,
-        Some((_, error_list)) => error_list.first(),
+        Some((_, diagnostics_list)) => diagnostics_list.first(),
     }
 }
 
@@ -501,34 +493,34 @@ pub mod error {
     }
 }
 
-pub fn drop_fixmed_errors<A, B>(errs: Vec<UserDiagnostic<A, B>>) -> Vec<UserDiagnostic<A, B>> {
-    errs.into_iter().filter(|e| !e.is_fixmed).collect()
+pub fn drop_fixmed_errors<A, B>(diagnostics: Vec<UserDiagnostic<A, B>>) -> Vec<UserDiagnostic<A, B>> {
+    diagnostics.into_iter().filter(|e| !e.is_fixmed).collect()
 }
 
 pub fn drop_fixmed_errors_in_files(t: T) -> T {
     let mut acc = T::new();
-    for (file, errs) in t {
-        let errs_without_fixmes = drop_fixmed_errors(errs);
-        if !errs_without_fixmes.is_empty() {
-            acc.insert(file, errs_without_fixmes);
+    for (file, diagnostics) in t {
+        let diagnostics_without_fixmes = drop_fixmed_errors(diagnostics);
+        if !diagnostics_without_fixmes.is_empty() {
+            acc.insert(file, diagnostics_without_fixmes);
         }
     }
     acc
 }
 
-fn drop_fixmes_if(err: T, drop: bool) -> T {
+fn drop_fixmes_if(diagnostics: T, drop: bool) -> T {
     if drop {
-        drop_fixmed_errors_in_files(err)
+        drop_fixmed_errors_in_files(diagnostics)
     } else {
-        err
+        diagnostics
     }
 }
 
-/// Get all errors emitted. Drops errors with valid HH_FIXME comments unless
+/// Get all diagnostics emitted. Drops diagnostics with valid HH_FIXME comments unless
 /// `drop_fixmed` is `Some(false)`.
-pub fn get_diagnostic_list(drop_fixmed: Option<bool>, err: T) -> Vec<Diagnostic> {
+pub fn get_diagnostic_list(drop_fixmed: Option<bool>, diagnostics: T) -> Vec<Diagnostic> {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    files_t_to_list(drop_fixmes_if(err, drop_fixmed))
+    files_t_to_list(drop_fixmes_if(diagnostics, drop_fixmed))
 }
 
 static BADPOS_MESSAGE: LazyLock<String> = LazyLock::new(|| {
@@ -552,33 +544,33 @@ pub fn try_with_result<Res>(
     f1: impl FnOnce() -> Res,
     f2: impl FnOnce(Res, Diagnostic) -> Res,
 ) -> Res {
-    let (error_map_copy, accumulate_errors_copy, get_hh_fixme_pos_copy) = with(|s| {
-        let error_map_copy = std::mem::take(&mut s.error_map);
+    let (diagnostics_map_copy, accumulate_errors_copy, get_hh_fixme_pos_copy) = with(|s| {
+        let diagnostics_map_copy = std::mem::take(&mut s.diagnostics_map);
         let accumulate_errors_copy = s.accumulate_errors;
         let no_fixme: FixmePosFn = Rc::new(|_, _| None);
         let get_hh_fixme_pos_copy = std::mem::replace(&mut s.get_hh_fixme_pos, no_fixme);
         s.accumulate_errors = true;
         s.depth += 1;
         (
-            error_map_copy,
+            diagnostics_map_copy,
             accumulate_errors_copy,
             get_hh_fixme_pos_copy,
         )
     });
-    let (result, errors) = {
+    let (result, diagnostics) = {
         let _finally = finally(move || {
             restore(|s| {
-                s.error_map = error_map_copy;
+                s.diagnostics_map = diagnostics_map_copy;
                 s.accumulate_errors = accumulate_errors_copy;
                 s.get_hh_fixme_pos = get_hh_fixme_pos_copy;
                 s.depth -= 1;
             })
         });
         let result = f1();
-        let errors = with(|s| std::mem::take(&mut s.error_map));
-        (result, errors)
+        let diagnostics = with(|s| std::mem::take(&mut s.diagnostics_map));
+        (result, diagnostics)
     };
-    match get_last(&errors) {
+    match get_last(&diagnostics) {
         None => result,
         Some(UserDiagnostic {
             severity,
@@ -627,10 +619,10 @@ pub fn try_with_result<Res>(
                         if s.accumulate_errors {
                             record_warning_key(s, &error);
                             // `error :: current_list`
-                            match s.error_map.get_mut(&s.current_file) {
+                            match s.diagnostics_map.get_mut(&s.current_file) {
                                 Some(current_list) => current_list.push(error),
                                 None => {
-                                    s.error_map.insert(s.current_file.clone(), vec![error]);
+                                    s.diagnostics_map.insert(s.current_file.clone(), vec![error]);
                                 }
                             }
                         }
@@ -642,40 +634,40 @@ pub fn try_with_result<Res>(
     }
 }
 
-/// Reset errors before running `f` so that we can return the errors caused by
-/// `f`. These errors are not added in the global list of errors.
+/// Reset diagnostics before running `f` so that we can return the diagnostics caused by
+/// `f`. These diagnostics are not added to the global list of diagnostics.
 ///
 /// `drop_fixmed` defaults to `true`.
 pub fn do_<A>(drop_fixmed: Option<bool>, f: impl FnOnce() -> A) -> (T, A) {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    let (error_map_copy, accumulate_errors_copy, get_hh_fixme_pos_copy) = with(|s| {
-        let error_map_copy = std::mem::take(&mut s.error_map);
+    let (diagnostics_map_copy, accumulate_errors_copy, get_hh_fixme_pos_copy) = with(|s| {
+        let diagnostics_map_copy = std::mem::take(&mut s.diagnostics_map);
         let accumulate_errors_copy = s.accumulate_errors;
         s.accumulate_errors = true;
         s.depth += 1;
         let get_hh_fixme_pos_copy = s.get_hh_fixme_pos.clone();
         (
-            error_map_copy,
+            diagnostics_map_copy,
             accumulate_errors_copy,
             get_hh_fixme_pos_copy,
         )
     });
-    let (result, out_errors) = {
+    let (result, out_diagnostics) = {
         let _finally = finally(move || {
             restore(|s| {
-                s.error_map = error_map_copy;
+                s.diagnostics_map = diagnostics_map_copy;
                 s.accumulate_errors = accumulate_errors_copy;
                 s.get_hh_fixme_pos = get_hh_fixme_pos_copy;
                 s.depth -= 1;
             })
         });
         let result = f();
-        let out_errors = with(|s| std::mem::take(&mut s.error_map));
-        (result, out_errors)
+        let out_diagnostics = with(|s| std::mem::take(&mut s.diagnostics_map));
+        (result, out_diagnostics)
     };
-    // `files_t_map ~f:List.rev out_errors`: the lists of the accumulator are
-    // already in the order the errors were added in.
-    (drop_fixmes_if(out_errors, drop_fixmed), result)
+    // `files_t_map ~f:List.rev out_diagnostics`: the lists of the accumulator are
+    // already in the order the diagnostics were added in.
+    (drop_fixmes_if(out_diagnostics, drop_fixmed), result)
 }
 
 pub fn run_in_context<A>(path: RelativePath, f: impl FnOnce() -> A) -> A {
@@ -695,10 +687,10 @@ pub fn run_with_span<A>(span: Pos, f: impl FnOnce() -> A) -> A {
 
 /// Log important data if lazy_decl triggers a crash
 fn lazy_decl_error_logging(error: &str) -> ! {
-    let error_list = with(|s| files_t_to_list(s.error_map.clone()));
+    let diagnostics_list = with(|s| files_t_to_list(s.diagnostics_map.clone()));
     // Print the current error list, which should be empty
     eprintln!("Error list(should be empty):");
-    for err in &error_list {
+    for err in &diagnostics_list {
         eprintln!("{}", crate::diagnostics_helpers::to_plain_string(err));
     }
     eprintln!("Offending error:");
@@ -754,19 +746,19 @@ fn compare_internal(x: &Diagnostic, y: &Diagnostic) -> Ordering {
 /// This is `crate::diagnostics_helpers::sort_and_dedup`, except that the `is_trusted`
 /// of a warning takes no part in the order, as in OCaml (the `Ord` that
 /// `oxidized` derives for `Severity` compares it).
-pub fn sort(mut err: Vec<Diagnostic>) -> Vec<Diagnostic> {
-    err.sort_by(compare_internal);
+pub fn sort(mut diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    diagnostics.sort_by(compare_internal);
     // If two errors have the exact same messages and positions but different
     // codes, consider them equal for deduplication. The first one is kept.
-    err.dedup_by(|y, x| {
+    diagnostics.dedup_by(|y, x| {
         compare_internal_with_codes(x, y, x.code / 1000 * 1000, y.code / 1000 * 1000).is_eq()
     });
-    err
+    diagnostics
 }
 
-pub fn get_sorted_diagnostic_list(drop_fixmed: Option<bool>, err: T) -> Vec<Diagnostic> {
+pub fn get_sorted_diagnostic_list(drop_fixmed: Option<bool>, diagnostics: T) -> Vec<Diagnostic> {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    sort(files_t_to_list(drop_fixmes_if(err, drop_fixmed)))
+    sort(files_t_to_list(drop_fixmes_if(diagnostics, drop_fixmed)))
 }
 
 /// Runs callback and returns `true` iff error count changed.
@@ -774,7 +766,7 @@ pub fn get_sorted_diagnostic_list(drop_fixmed: Option<bool>, err: T) -> Vec<Diag
 pub fn run_and_check_for_errors<Res>(f: impl FnOnce() -> Res) -> (Res, bool) {
     // `get_current_list`
     let count_errors = || {
-        with(|s| match s.error_map.get(&s.current_file) {
+        with(|s| match s.diagnostics_map.get(&s.current_file) {
             None => 0,
             Some(lst) => lst.iter().filter(|e| has_severity_err(e)).count(),
         })
@@ -1011,13 +1003,13 @@ fn add_error_impl(error: Diagnostic) {
         with(|s| {
             record_warning_key(s, &error);
             // Cheap test to avoid duplicating most recent error
-            match s.error_map.get_mut(&s.current_file) {
-                Some(error_list) => match error_list.last() {
+            match s.diagnostics_map.get_mut(&s.current_file) {
+                Some(diagnostics_list) => match diagnostics_list.last() {
                     Some(old_error) if equal_diagnostic(&error, old_error) => {}
-                    _ => error_list.push(error),
+                    _ => diagnostics_list.push(error),
                 },
                 None => {
-                    s.error_map.insert(s.current_file.clone(), vec![error]);
+                    s.diagnostics_map.insert(s.current_file.clone(), vec![error]);
                 }
             }
         })
@@ -1038,7 +1030,7 @@ fn add_error_impl(error: Diagnostic) {
 
 /// Whether we've found at least one error (not warning)
 pub fn currently_has_errors() -> bool {
-    with(|s| match s.error_map.get(&s.current_file) {
+    with(|s| match s.diagnostics_map.get(&s.current_file) {
         None => false,
         Some(lst) => lst.iter().any(has_severity_err),
     })
@@ -1317,7 +1309,7 @@ pub fn add_diagnostic(diag: Diagnostic) {
 
 /// For each file of `err_`, its errors are put (reversed) in front of the
 /// ones `err` has for that file.
-pub fn merge(err_: T, err: T) -> T {
+pub fn merge(diagnostics_: T, diagnostics: T) -> T {
     let append = |_: &RelativePath, x: Option<Vec<Diagnostic>>, y: Option<Vec<Diagnostic>>| {
         let x = x.unwrap_or_default();
         let y = y.unwrap_or_default();
@@ -1327,7 +1319,7 @@ pub fn merge(err_: T, err: T) -> T {
         list.extend(y);
         Some(list)
     };
-    files_t_merge(append, err_, err)
+    files_t_merge(append, diagnostics_, diagnostics)
 }
 
 /// `incremental_update old new_ rechecked` is for updating errors. It starts
@@ -1346,7 +1338,7 @@ pub fn incremental_update(old: T, new_: T, rechecked: &BTreeSet<RelativePath>) -
     };
     let new_paths: BTreeSet<RelativePath> = new_.keys().cloned().collect();
 
-    // Replace old errors with new
+    // Replace old diagnostics with new
     let res = files_t_merge(
         |path, new_, old| {
             assert_path_is_real(path);
@@ -1358,7 +1350,7 @@ pub fn incremental_update(old: T, new_: T, rechecked: &BTreeSet<RelativePath>) -
         new_,
         old,
     );
-    // For files that were rechecked, but had no errors - remove them from maps
+    // For files that were rechecked, but had no diagnostics - remove them from maps
     let mut res = res;
     for path in rechecked {
         if !new_paths.contains(path) {
@@ -1399,9 +1391,9 @@ fn add(severity: Severity, code: ErrorCode, pos: Pos, msg: String) {
     )
 }
 
-pub fn count(drop_fixmed: Option<bool>, err: &T) -> isize {
+pub fn count(drop_fixmed: Option<bool>, diagnostics: &T) -> isize {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    err.values()
+    diagnostics.values()
         .map(|x| per_file_diagnostic_count(Some(drop_fixmed), x))
         .sum()
 }
@@ -1412,28 +1404,28 @@ pub fn count(drop_fixmed: Option<bool>, err: &T) -> isize {
 /// "Errors:" section). Avoid using this for anything non-display related, and
 /// especially do not have different type checker code paths based on
 /// warnings.
-pub fn has_no_errors_or_warnings(drop_fixmed: Option<bool>, err: &T) -> bool {
+pub fn has_no_errors_or_warnings(drop_fixmed: Option<bool>, diagnostics: &T) -> bool {
     if drop_fixmed.unwrap_or(true) {
-        err.values().all(|errs| errs.iter().all(|e| e.is_fixmed))
+        diagnostics.values().all(|diagnostics| diagnostics.iter().all(|e| e.is_fixmed))
     } else {
-        err.is_empty()
+        diagnostics.is_empty()
     }
 }
 
 /// `has_errors t` returns true iff there is at least one actual error in `t`.
 /// Warnings (severity=Warning) do not affect return value.
-pub fn has_errors(drop_fixmed: Option<bool>, err: &T) -> bool {
+pub fn has_errors(drop_fixmed: Option<bool>, diagnostics: &T) -> bool {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    err.values().any(|errors| {
-        errors
+    diagnostics.values().any(|diagnostics| {
+        diagnostics
             .iter()
             .any(|e| !(drop_fixmed && e.is_fixmed) && has_severity_err(e))
     })
 }
 
 /// `has_no_errors t` is `not (has_errors t)`.
-pub fn has_no_errors(drop_fixmed: Option<bool>, err: &T) -> bool {
-    !has_errors(drop_fixmed, err)
+pub fn has_no_errors(drop_fixmed: Option<bool>, diagnostics: &T) -> bool {
+    !has_errors(drop_fixmed, diagnostics)
 }
 
 pub fn get_current_span() -> Pos {
@@ -1443,14 +1435,14 @@ pub fn get_current_span() -> Pos {
 /// `Diagnostics.empty`
 pub const EMPTY: T = T::new();
 
-pub fn from_file_diagnostic_list(errors: Vec<(RelativePath, Diagnostic)>) -> T {
+pub fn from_file_diagnostic_list(diagnostics: Vec<(RelativePath, Diagnostic)>) -> T {
     let mut map = T::new();
-    for (file, diag) in errors {
+    for (file, diag) in diagnostics {
         map.entry(file).or_default().push(diag);
     }
-    // `diag :: errors_for_file`: the last error of a file comes first.
-    for errors_for_file in map.values_mut() {
-        errors_for_file.reverse();
+    // `diag :: diagnostics_for_file`: the last error of a file comes first.
+    for diagnostics_for_file in map.values_mut() {
+        diagnostics_for_file.reverse();
     }
     map
 }
@@ -1459,28 +1451,35 @@ pub fn as_map(t: T) -> relative_path::map::Map<Vec<Diagnostic>> {
     t
 }
 
-/// Add `errors` to the errors accumulated so far, each file's after the ones
-/// it has. (`error_map := merge errors !error_map`)
-pub fn merge_into_current(errors: T) {
+/// Add `diagnostics` to the diagnostics accumulated so far, each file's after the ones
+/// it has. (`diagnostics_map := merge diagnostics !diagnostics_map`)
+pub fn merge_into_current(diagnostics: T) {
     with(|s| {
-        for diag in errors.values().flatten() {
+        for diag in diagnostics.values().flatten() {
             record_warning_key(s, diag)
         }
-        for (path, x) in errors {
+        for (path, x) in diagnostics {
             // `List.rev_append x y` with `y` the list of the accumulator,
             // which is kept reversed here.
-            s.error_map.entry(path).or_default().extend(x);
+            s.diagnostics_map.entry(path).or_default().extend(x);
         }
     })
 }
 
 // Accessors.
 
-fn per_file_diagnostic_count(drop_fixmed: Option<bool>, errors: &PerFileDiagnostics) -> isize {
+fn per_file_diagnostic_count(drop_fixmed: Option<bool>, diagnostics: &PerFileDiagnostics) -> isize {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
-    errors
+    diagnostics
         .iter()
         .filter(|e| !(drop_fixmed && e.is_fixmed))
+        .count() as isize
+}
+
+fn per_file_warning_count(drop_fixmed: bool, diagnostics: &PerFileDiagnostics) -> isize {
+    diagnostics
+        .iter()
+        .filter(|d| !(drop_fixmed && d.is_fixmed) && matches!(d.severity, Severity::Warning { .. }))
         .count() as isize
 }
 
@@ -1492,26 +1491,26 @@ pub fn get_file_diagnostics(
     let drop_fixmed = drop_fixmed.unwrap_or(true);
     match t.get(file) {
         None => vec![],
-        Some(errors) => {
+        Some(diagnostics) => {
             if drop_fixmed {
-                drop_fixmed_errors(errors.clone())
+                drop_fixmed_errors(diagnostics.clone())
             } else {
-                errors.clone()
+                diagnostics.clone()
             }
         }
     }
 }
 
 pub fn fold_per_file_diagnostics<Acc>(
-    errors: &PerFileDiagnostics,
+    diagnostics: &PerFileDiagnostics,
     init: Acc,
     f: impl FnMut(Acc, &Diagnostic) -> Acc,
 ) -> Acc {
-    errors.iter().fold(init, f)
+    diagnostics.iter().fold(init, f)
 }
 
-pub fn iter_diagnostic_list(drop_fixmed: Option<bool>, f: impl FnMut(&Diagnostic), err: &T) {
-    get_sorted_diagnostic_list(drop_fixmed, err.clone())
+pub fn iter_diagnostic_list(drop_fixmed: Option<bool>, f: impl FnMut(&Diagnostic), diagnostics: &T) {
+    get_sorted_diagnostic_list(drop_fixmed, diagnostics.clone())
         .iter()
         .for_each(f)
 }
@@ -1524,9 +1523,9 @@ pub fn fold_errors<A>(
 ) -> A {
     let drop_fixmed = drop_fixmed.unwrap_or(true);
     let mut acc = init;
-    for (source, errors) in t {
+    for (source, diagnostics) in t {
         // `List.fold_right`
-        for error in errors.iter().rev() {
+        for error in diagnostics.iter().rev() {
             if !(drop_fixmed && error.is_fixmed) {
                 acc = f(source, error, acc);
             }
@@ -1535,18 +1534,29 @@ pub fn fold_errors<A>(
     acc
 }
 
-/// Get paths that have errors which haven't been HH_FIXME'd.
-pub fn get_failed_files(err: &T) -> BTreeSet<RelativePath> {
-    err.iter()
-        .filter(|(_, errs)| errs.iter().any(|e| !e.is_fixmed))
+/// Get paths that have diagnostics which haven't been HH_FIXME'd.
+pub fn get_failed_files(diagnostics: &T) -> BTreeSet<RelativePath> {
+    diagnostics.iter()
+        .filter(|(_, diagnostics)| diagnostics.iter().any(|e| !e.is_fixmed))
         .map(|(source, _)| source.clone())
         .collect()
 }
 
 /// Count of warnings by error code, excluding fixme'd diagnostics.
-pub fn warning_counts_by_code(errors: &T) -> IMap<isize> {
+fn error_count(diagnostics: &T) -> isize {
+    count(Some(true), diagnostics)
+}
+
+fn warning_count(diagnostics: &T) -> isize {
+    diagnostics
+        .values()
+        .map(|diagnostics| per_file_warning_count(true, diagnostics))
+        .sum()
+}
+
+pub fn warning_counts_by_code(diagnostics: &T) -> IMap<isize> {
     let mut acc: IMap<isize> = IMap::new();
-    for diag in errors.values().flatten() {
+    for diag in diagnostics.values().flatten() {
         if diag.is_fixmed {
             continue;
         }
@@ -1561,10 +1571,10 @@ pub fn warning_counts_by_code(errors: &T) -> IMap<isize> {
 /// This ignores warnings.
 fn first_n_distinct_error_codes<'a>(
     n: usize,
-    errors: impl Iterator<Item = &'a Diagnostic>,
+    diagnostics: impl Iterator<Item = &'a Diagnostic>,
 ) -> Vec<ErrorCode> {
     let mut codes = ISet::new();
-    for diag in errors {
+    for diag in diagnostics {
         match diag.severity {
             Severity::Err => {
                 codes.insert(diag.code);
@@ -1872,33 +1882,33 @@ pub fn try_when<Res>(
     })
 }
 
-pub fn filter(errors: T, mut f: impl FnMut(&RelativePath, &Diagnostic) -> bool) -> T {
+pub fn filter(diagnostics: T, mut f: impl FnMut(&RelativePath, &Diagnostic) -> bool) -> T {
     let mut map = T::new();
-    for (path, errors) in errors {
-        let errors: Vec<Diagnostic> = errors.into_iter().filter(|e| f(&path, e)).collect();
-        if !errors.is_empty() {
-            map.insert(path, errors);
+    for (path, diagnostics) in diagnostics {
+        let diagnostics: Vec<Diagnostic> = diagnostics.into_iter().filter(|e| f(&path, e)).collect();
+        if !diagnostics.is_empty() {
+            map.insert(path, diagnostics);
         }
     }
     map
 }
 
 fn fold<Acc>(
-    errors: &T,
+    diagnostics: &T,
     init: Acc,
     mut f: impl FnMut(&RelativePath, &Diagnostic, Acc) -> Acc,
 ) -> Acc {
     let mut acc = init;
-    for (path, errors) in errors {
-        for error in errors {
+    for (path, diagnostics) in diagnostics {
+        for error in diagnostics {
             acc = f(path, error, acc);
         }
     }
     acc
 }
 
-pub fn count_errors_and_warnings<A, B>(error_list: &[UserDiagnostic<A, B>]) -> (isize, isize) {
-    error_list
+pub fn count_errors_and_warnings<A, B>(diagnostics_list: &[UserDiagnostic<A, B>]) -> (isize, isize) {
+    diagnostics_list
         .iter()
         .fold((0, 0), |(err_count, warn_count), e| match e.severity {
             Severity::Warning { .. } => (err_count, warn_count + 1),
@@ -1908,11 +1918,11 @@ pub fn count_errors_and_warnings<A, B>(error_list: &[UserDiagnostic<A, B>]) -> (
 
 pub fn filter_out_mergebase_warnings(
     mergebase_warning_hashes: Option<&WarningsSavedState>,
-    errors: T,
+    diagnostics: T,
 ) -> T {
     match mergebase_warning_hashes {
-        None => errors,
-        Some(mergebase_warning_hashes) => filter(errors, |_path, error| match error.severity {
+        None => diagnostics,
+        Some(mergebase_warning_hashes) => filter(diagnostics, |_path, error| match error.severity {
             Severity::Err => true,
             Severity::Warning { .. } => {
                 !mergebase_warning_hashes.contains(&error::hash_for_saved_state(error))
@@ -1921,16 +1931,16 @@ pub fn filter_out_mergebase_warnings(
     }
 }
 
-pub fn filter_out_warnings(errors: T) -> T {
-    filter(errors, |_path, error| match error.severity {
+pub fn filter_out_warnings(diagnostics: T) -> T {
+    filter(diagnostics, |_path, error| match error.severity {
         Severity::Err => true,
         Severity::Warning { .. } => false,
     })
 }
 
-pub fn make_warning_saved_state(errors: &T) -> WarningsSavedState {
+pub fn make_warning_saved_state(diagnostics: &T) -> WarningsSavedState {
     fold(
-        errors,
+        diagnostics,
         WarningsSavedState::new(),
         |_path, error, mut ss| match error.severity {
             Severity::Err => ss,
@@ -2001,9 +2011,9 @@ pub fn set_recording_warning_check(b: bool) {
 /// pairs for any warnings produced. The warnings are not added to the current
 /// accumulator.
 pub fn collect_warning_keys(f: impl FnOnce()) -> Vec<(isize, Pos)> {
-    let (errors, ()) = do_(Some(false), f);
+    let (diagnostics, ()) = do_(Some(false), f);
     let mut acc = vec![];
-    for diag in errors.values().flatten() {
+    for diag in diagnostics.values().flatten() {
         match diag.severity {
             Severity::Warning { .. } => acc.push((diag.code, diag.claim.0.clone())),
             Severity::Err => {}
@@ -2023,7 +2033,7 @@ fn trust_warning(diag: &mut Diagnostic) {
 pub fn mark_warnings_trusted(keys: &[(isize, Pos)]) {
     let key_set: BTreeSet<(isize, &Pos)> = keys.iter().map(|(code, pos)| (*code, pos)).collect();
     with(|s| {
-        for diag in s.error_map.values_mut().flatten() {
+        for diag in s.diagnostics_map.values_mut().flatten() {
             match diag.severity {
                 Severity::Warning { is_trusted: false }
                     if key_set.contains(&(diag.code, &diag.claim.0)) =>
@@ -2041,7 +2051,7 @@ pub fn mark_warnings_trusted(keys: &[(isize, Pos)]) {
 /// OCaml.
 pub fn has_untrusted_warnings() -> bool {
     with(|s| {
-        s.error_map
+        s.diagnostics_map
             .values()
             .flatten()
             .any(|diag| matches!(diag.severity, Severity::Warning { is_trusted: false }))
@@ -2052,7 +2062,7 @@ pub fn has_untrusted_warnings() -> bool {
 /// TAST exists (all params are enforceable).
 pub fn mark_all_warnings_trusted() {
     with(|s| {
-        for diag in s.error_map.values_mut().flatten() {
+        for diag in s.diagnostics_map.values_mut().flatten() {
             match diag.severity {
                 Severity::Warning { is_trusted: false } => trust_warning(diag),
                 _ => {}
@@ -2063,35 +2073,19 @@ pub fn mark_all_warnings_trusted() {
 
 /// `Diagnostics.as_telemetry_summary`
 pub fn as_telemetry_summary(diagnostics: &T) -> crate::telemetry::T {
-    let mut count = 0;
-    let mut warning_count = 0;
-    let mut codes = std::collections::BTreeSet::new();
-    let mut codes_done = false;
-    for d in diagnostics.values().flatten().filter(|d| !d.is_fixmed) {
-        count += 1;
-        match d.severity {
-            crate::user_diagnostic::Severity::Warning { .. } => warning_count += 1,
-            crate::user_diagnostic::Severity::Err => {
-                // This ignores warnings (`first_n_distinct_error_codes ~n:5`).
-                if !codes_done {
-                    codes.insert(d.code);
-                    if codes.len() >= 5 {
-                        codes_done = true;
-                    }
-                }
-            }
-        }
-    }
+    let codes = first_n_distinct_error_codes(
+        5,
+        diagnostics.values().flatten().filter(|d| !d.is_fixmed),
+    );
     let t = crate::telemetry::create();
-    let t = crate::telemetry::int_("count", count, t);
-    let t = crate::telemetry::int_("warning_count", warning_count, t);
-    let codes: Vec<isize> = codes.into_iter().collect();
+    let t = crate::telemetry::int_("count", error_count(diagnostics), t);
+    let t = crate::telemetry::int_("warning_count", warning_count(diagnostics), t);
     crate::telemetry::int_list(None, "first_5_distinct_error_codes", &codes, t)
 }
 
 /// `Diagnostics.sort_and_finalize`
-pub fn sort_and_finalize(errors: T) -> Vec<FinalizedDiagnostic> {
-    get_sorted_diagnostic_list(None, errors)
+pub fn sort_and_finalize(diagnostics: T) -> Vec<FinalizedDiagnostic> {
+    get_sorted_diagnostic_list(None, diagnostics)
         .iter()
         .map(crate::user_diagnostic::to_absolute)
         .collect()
@@ -2100,9 +2094,9 @@ pub fn sort_and_finalize(errors: T) -> Vec<FinalizedDiagnostic> {
 /// `Diagnostics.convert_errors_to_string` (without `~include_filename`):
 /// for each error, its claim and reasons as `Pos.pp pos` and the message,
 /// then its custom messages.
-pub fn convert_errors_to_string(errors: &[oxidized::diagnostics::Diagnostic]) -> Vec<String> {
+pub fn convert_errors_to_string(diagnostics: &[oxidized::diagnostics::Diagnostic]) -> Vec<String> {
     let mut res = vec![];
-    for err in errors {
+    for err in diagnostics {
         let msgs = std::iter::once(&err.claim).chain(err.reasons.iter());
         for oxidized::message::Message(pos, msg) in msgs {
             res.push(format!(
@@ -2211,7 +2205,7 @@ mod tests {
                 && s.current_span.is_none()
                 && !s.ignore_pos_outside_current_span
                 && s.allow_errors_in_default_path
-                && s.error_map.is_empty()
+                && s.diagnostics_map.is_empty()
                 && !s.accumulate_errors
                 && !s.in_lazy_decl
         })

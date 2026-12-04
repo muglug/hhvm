@@ -127,18 +127,18 @@ fn go_sequential(
     return_expanded_tast: bool,
     error_filter: &tast_provider::ErrorFilter,
 ) -> (diagnostics::T, Tasts) {
-    let mut errors_acc = diagnostics::EMPTY;
+    let mut diagnostics_acc = diagnostics::EMPTY;
     let mut tasts = Tasts::new();
     for file_input in file_inputs {
-        let (errors, file_tast) = process_file_input(ctx, error_filter, file_input);
-        errors_acc = diagnostics::merge(errors, errors_acc);
+        let (diagnostics, file_tast) = process_file_input(ctx, error_filter, file_input);
+        diagnostics_acc = diagnostics::merge(diagnostics, diagnostics_acc);
         tasts = if return_expanded_tast {
             crate::wrapped_map::union(None, &tasts, &file_tast)
         } else {
             Tasts::new()
         };
     }
-    (errors_acc, tasts)
+    (diagnostics_acc, tasts)
 }
 
 /// Multi-threaded worker job function
@@ -148,13 +148,13 @@ fn worker_job(
     acc: (diagnostics::T, Tasts),
     file_inputs: &[FileInput],
 ) -> (diagnostics::T, Tasts) {
-    let (mut errors_acc, mut tasts) = acc;
+    let (mut diagnostics_acc, mut tasts) = acc;
     for file_input in file_inputs {
-        let (errors, file_tast) = process_file_input(ctx, error_filter, file_input);
-        errors_acc = diagnostics::merge(errors, errors_acc);
+        let (diagnostics, file_tast) = process_file_input(ctx, error_filter, file_input);
+        diagnostics_acc = diagnostics::merge(diagnostics, diagnostics_acc);
         tasts = crate::wrapped_map::union(None, &tasts, &file_tast);
     }
-    (errors_acc, tasts)
+    (diagnostics_acc, tasts)
 }
 
 /// Merge function for combining results from workers
@@ -163,15 +163,15 @@ fn merge_results(
     result: (diagnostics::T, Tasts),
     acc: (diagnostics::T, Tasts),
 ) -> (diagnostics::T, Tasts) {
-    let (errors1, tasts1) = result;
-    let (errors2, tasts2) = acc;
-    let merged_errors = diagnostics::merge(errors1, errors2);
+    let (diagnostics1, tasts1) = result;
+    let (diagnostics2, tasts2) = acc;
+    let merged_diagnostics = diagnostics::merge(diagnostics1, diagnostics2);
     let merged_tasts = if return_expanded_tast {
         crate::wrapped_map::union(None, &tasts1, &tasts2)
     } else {
         Tasts::new()
     };
-    (merged_errors, merged_tasts)
+    (merged_diagnostics, merged_tasts)
 }
 
 /// Parallel implementation

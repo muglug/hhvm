@@ -371,12 +371,17 @@ pub fn tshape_field_name_with_ty_err<Ex, En>(
             },
             decl_entry::T::DoesNotExist | decl_entry::T::NotYetAvailable => {}
         }
-        let field_name = TshapeFieldName::TSFclassConst(sid, PosString(yp, y_));
+        let field_name =
+            t_shape_field::make(TshapeFieldName::TSFclassConst(sid, PosString(yp, y_)));
         Ok(field_name)
     };
     match field {
-        aast::Expr_::Int(name) => Ok(TshapeFieldName::TSFregexGroup(PosString(p, name.clone()))),
-        aast::Expr_::String(name) => Ok(TshapeFieldName::TSFlitStr(PosByteString(p, name.clone()))),
+        aast::Expr_::Int(name) => Ok(t_shape_field::make(TshapeFieldName::TSFregexGroup(
+            PosString(p, name.clone()),
+        ))),
+        aast::Expr_::String(name) => Ok(t_shape_field::make(TshapeFieldName::TSFlitStr(
+            PosByteString(p, name.clone()),
+        ))),
         aast::Expr_::ClassConst(cc) => {
             let (aast::ClassId(_, _, cid), y) = &**cc;
             match cid {
@@ -400,14 +405,17 @@ pub fn tshape_field_name_with_ty_err<Ex, En>(
         aast::Expr_::Nameof(cid) => {
             let aast::ClassId(_, _, cid) = &**cid;
             match cid {
-                aast::ClassId_::CI(ast_defs::Id(xp, x)) => Ok(TshapeFieldName::TSFclassConst(
+                aast::ClassId_::CI(ast_defs::Id(xp, x)) => Ok(t_shape_field::make(TshapeFieldName::TSFclassConst(
                     map_pos((xp, x)),
                     PosString(p, "class".to_string()),
-                )),
+                ))),
                 aast::ClassId_::CIself => {
                     let self_id = resolve_self(env);
                     self_id.map(|sid| {
-                        TshapeFieldName::TSFclassConst(sid, PosString(p, "class".to_string()))
+                        t_shape_field::make(TshapeFieldName::TSFclassConst(
+                            sid,
+                            PosString(p, "class".to_string()),
+                        ))
                     })
                 }
                 aast::ClassId_::CIparent

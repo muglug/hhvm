@@ -321,7 +321,7 @@ fn isolation_status(result: &server_isolation_types::Result) -> exit_status::T {
 
 /// Write one JSON result. A nonempty generated clusters file and every
 /// caller-specified file are named in the result.
-fn write_isolation_result(
+fn output_isolation_result(
     out: &mut dyn std::io::Write,
     result: &server_isolation_types::Result,
     clusters_file: Option<&str>,
@@ -681,10 +681,17 @@ pub fn main_internal(
             // preceding call to Server_command_types.NO_PRECHECKED_FILES.
             //
             // (`Sandcastle.is_sandcastle ()` is `false` in the OSS build.)
-            let use_streaming =
-                local_config.consume_streaming_errors && !args.output_json && prechecked
-                    && (args.force_streaming_diagnostics || !local_config.only_default_to_streaming_when_is_tty
-                        || std::io::IsTerminal::is_terminal(&std::io::stdout()));
+            let streaming_allowed = local_config.consume_streaming_errors && !args.output_json && prechecked;
+            let only_default_to_streaming_when_is_tty_matters = streaming_allowed
+                && !args.force_streaming_diagnostics
+                && !std::io::IsTerminal::is_terminal(&std::io::stdout());
+            if only_default_to_streaming_when_is_tty_matters {
+                crate::server_local_config_qe::enable_only_default_to_streaming_when_is_tty_exposure(
+                    args.config.iter().any(|(key, _)| key == crate::config_keys::hhconf::ONLY_DEFAULT_TO_STREAMING_WHEN_IS_TTY),
+                );
+            }
+            let use_streaming = streaming_allowed
+                && !(only_default_to_streaming_when_is_tty_matters && local_config.only_default_to_streaming_when_is_tty);
             if use_streaming {
                 let mut connect_then_close = connect_then_close;
                 client_check_status::go_streaming(
@@ -1533,12 +1540,9 @@ pub fn main_internal(
                     }
                 },
             )?;
-            let kept = !made_here || std::path::Path::new(&clusters_path).exists();
-            let _ = write_isolation_result(
-                &mut std::io::stdout(),
-                &result,
-                kept.then_some(clusters_path.as_str()),
-            );
+            let clusters_file = (!made_here || std::path::Path::new(&clusters_path).exists())
+                .then_some(clusters_path.as_str());
+            let _ = output_isolation_result(&mut std::io::stdout(), &result, clusters_file);
             Ok((isolation_status(&result), telemetry))
         }
         ClientMode::ModeValidateIsolation(list_file) => {

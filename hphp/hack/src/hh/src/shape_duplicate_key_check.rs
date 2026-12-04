@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 
 use bstr::BString;
 use oxidized::aast;
+use oxidized::aast_visitor::Node;
+use oxidized::aast_visitor::Visitor;
 use oxidized::ast_defs;
 use oxidized::ast_defs::ShapeFieldName;
 use oxidized::custom_error_config::CustomErrorConfig;
@@ -136,24 +138,27 @@ fn check_duplicates(env: &Env, symbolic_names: Vec<&ShapeFieldName>) {
     }
 }
 
-fn check_destructure_shape(env: &Env, shape: &tast::DestructureShape) {
-    check_duplicates(env, shape.fields.iter().map(|field| &field.name).collect());
-    for field in &shape.fields {
-        check_destructure_target(env, &field.target);
-    }
-}
+struct DestructureVisitor;
 
-fn check_destructure_tuple(env: &Env, tuple: &tast::DestructureTuple) {
-    for entry in &tuple.entries {
-        check_destructure_target(env, &entry.target);
-    }
-}
+impl<'a> Visitor<'a> for DestructureVisitor {
+    type Params = tast_visitor::IterParams;
 
-fn check_destructure_target(env: &Env, target: &tast::DestructureTarget) {
-    match &target.2 {
-        aast::DestructureTarget_::DtShape(shape) => check_destructure_shape(env, shape),
-        aast::DestructureTarget_::DtTuple(tuple) => check_destructure_tuple(env, tuple),
-        _ => {}
+    fn object(&mut self) -> &mut dyn Visitor<'a, Params = Self::Params> {
+        self
+    }
+
+    crate::tast_visitor::iter_methods!('a);
+
+    fn visit_destructure_shape(
+        &mut self,
+        env: &mut Env,
+        shape_pat: &'a tast::DestructureShape,
+    ) -> tast_visitor::Res {
+        check_duplicates(
+            env,
+            shape_pat.fields.iter().map(|field| &field.name).collect(),
+        );
+        shape_pat.recurse(env, self)
     }
 }
 
@@ -173,10 +178,10 @@ impl<'a> tast_visitor::Handler<'a> for Handler {
                 check_duplicates(env, symbolic_names)
             }
             aast::Expr(_, _, aast::Expr_::DestructureShape(shape)) => {
-                check_destructure_shape(env, shape)
+                DestructureVisitor.visit_destructure_shape(&mut env.clone(), shape).unwrap()
             }
             aast::Expr(_, _, aast::Expr_::DestructureTuple(tuple)) => {
-                check_destructure_tuple(env, tuple)
+                DestructureVisitor.visit_destructure_tuple(&mut env.clone(), tuple).unwrap()
             }
             _ => {}
         }

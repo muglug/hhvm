@@ -135,13 +135,11 @@ pub mod common_argspecs {
     use crate::string_utils;
 
     thread_local! {
-        /// `from_for_bad_args`: the value of the `--from` ref of the parser
+        /// `from_for_early_init`: the value of the `--from` ref of the parser
         /// that is running (its default, then what `Arg` consumed). The OCaml
         /// keeps the ref itself; the ref here is a local of the parser, so
         /// this is a copy that its `--from` spec keeps up to date.
-        // Failure telemetry can retain the caller parsed so far, including aliases,
-        // without attempting to interpret the remaining malformed argv.
-        pub static FROM_FOR_BAD_ARGS: RefCell<Option<String>> = const { RefCell::new(None) };
+        pub static FROM_FOR_EARLY_INIT: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     pub fn add_key_value(
@@ -207,12 +205,12 @@ pub mod common_argspecs {
     }
 
     pub fn from<'a>(value_ref: &'a RefCell<String>) -> Entry<'a> {
-        FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = Some(value_ref.borrow().clone()));
+        FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = Some(value_ref.borrow().clone()));
         (
             "--from".to_string(),
-            // `Arg.Set_string value_ref`, and the copy in `FROM_FOR_BAD_ARGS`.
+            // `Arg.Set_string value_ref`, and the copy in `FROM_FOR_EARLY_INIT`.
             Spec::String(Box::new(move |s| {
-                FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = Some(s.clone()));
+                FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = Some(s.clone()));
                 *value_ref.borrow_mut() = s;
                 Ok(())
             })),
@@ -383,16 +381,65 @@ pub fn is_interactive_from(from: &str) -> bool {
     ["", "[sh]"].contains(&from)
 }
 
-/// `log_help ~from log_event`: `log_event` between `Hack_event_logger.client_init`
-/// and `flush`, with stderr logging off, every exception but
-/// `Exit_status.Exit_with` swallowed. The OSS `Hack_event_logger` is a stub
-/// (`stubs/logging/hack_event_logger.ml`) and `crate::hack_event_logger` is
-/// compiled with `port` only, so `client_init` and `flush` are not called and
-/// the callers' events are no-ops.
-fn log_help(_from: &str, log_event: impl FnOnce()) {
+fn get_early_from() -> String {
+    common_argspecs::FROM_FOR_EARLY_INIT.with(|from| from.borrow().clone().unwrap_or_default())
+}
+
+fn set_up_early_logger() {
+    if !crate::hack_event_logger::is_initialized() {
+        crate::hack_event_logger::client_init(
+            crate::agent_session_id::get().as_deref(),
+            &crate::random_id::short_string(),
+            &get_early_from(),
+            false,
+            &[],
+            &path::make("."),
+        );
+    }
+}
+
+fn log_help(log_event: impl FnOnce()) {
     let stderr_level = hh_logger::level::min_level_stderr();
     hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
-    crate::utils::try_finally(log_event, || hh_logger::level::set_min_level_stderr(stderr_level))
+    crate::utils::try_finally(
+        || {
+            set_up_early_logger();
+            log_event();
+            crate::hack_event_logger::flush();
+        },
+        || hh_logger::level::set_min_level_stderr(stderr_level),
+    )
+}
+
+fn load_early_config() -> Result<crate::server_local_config::T, SysError> {
+    let stderr_level = hh_logger::level::min_level_stderr();
+    hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
+    crate::utils::try_finally(
+        || crate::server_local_config_load::load(
+            true,
+            &crate::config_file_version::Version::OpaqueVersion(None),
+            0,
+            false,
+            &get_early_from(),
+            &crate::config_file_common::empty(),
+        ),
+        || hh_logger::level::set_min_level_stderr(stderr_level),
+    )
+}
+
+fn maybe_inject_early_agent_help() {
+    if crate::agent_session_id::get().is_some() && is_interactive_from(&get_early_from()) {
+        match load_early_config() {
+            Ok(local_config) if local_config.inject_agent_help => {
+                set_up_early_logger();
+                crate::hack_event_logger::set_rollout_group(local_config.rollout_group.as_deref());
+                crate::hack_event_logger::set_rollout_flags(&crate::server_local_config_load::to_rollout_flags(&local_config));
+                crate::client_agent_help::inject_if_needed();
+            }
+            Ok(_) => {}
+            Err(e) => hh_logger::log(&format!("Early agent help operation failed: {e}")),
+        }
+    }
 }
 
 /// On malformed command line args, ensure we record telemetry.
@@ -403,25 +450,16 @@ pub mod die {
         // Avoid the user seeing stderr from failures to write to scuba
         let stderr_level = hh_logger::level::min_level_stderr();
         hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
-        // `Utils.try_finally ~finally:(restore the level)`: the body is
-        // `Hack_event_logger.client_init ~from ?agent_session_id` (root and
-        // custom telemetry may be invalid, but the caller reference contains
-        // only the default and values already consumed by Arg),
-        // `client_bad_args ~command_name:"Args" ~exit_code exit_status e` and
-        // `flush`, with every exception but `Exit_status.Exit_with`
-        // (hh_client's SIGINT handler raises it) swallowed. Those are no-ops
-        // in the OSS build (`stubs/logging/hack_event_logger.ml`), and
-        // `crate::hack_event_logger` is compiled with `port` only, so they are
-        // not called.
-        let _from = common_argspecs::FROM_FOR_BAD_ARGS
-            .with(|r| r.borrow().clone())
-            .unwrap_or_default();
+        set_up_early_logger();
+        // Hack_event_logger.client_bad_args is a no-op in the OSS build.
+        crate::hack_event_logger::flush();
         hh_logger::level::set_min_level_stderr(stderr_level);
     }
 
     fn die(exit_status: exit_status::T, e: exception::T) -> ! {
         let exit_code = exit_status::exit_code(&exit_status);
         log(exit_code, &exit_status, &e);
+        maybe_inject_early_agent_help();
         stdlib_exit(exit_code as i32)
     }
 
@@ -646,36 +684,6 @@ fn to_arg_specs(options: Vec<(String, Spec<'_>, String, ArgKind)>) -> Vec<Entry<
         .into_iter()
         .map(|(key, spec, doc, _kind)| (key, spec, doc))
         .collect()
-}
-
-fn print_agent_help() {
-    print!(
-        "{}",
-        r####"# Type-checking
-1. **Start with `hh --single`** for localized error signals (paths relative to
-   `www/`); iterate until it passes:
-   `cd "$(sl root)/www" && hh --single path/to/file.php`. For several files, repeat
-   the flag (`hh --single a.php --single b.php`) or use `hh --multi <listfile>`
-   (one path per line); extra bare paths are read as the www root, not as files.
-2. **Never stop there** — once edits are final, run full `hh` (no file args) to
-   catch cross-file breakage: `cd "$(sl root)/www" && hh`
-3. **Pass `--reason` with a concise explanation** for any non-trivial `hh`
-   command. It is unnecessary for plain `hh`, `hh --single`, and `hh --multi`.
-
-# Locating a symbol's definition
-
-Facts-based autoloading means file paths need not match symbol names, so don't
-guess or glob for `<SymbolName>.php`; ask the typechecker:
-
-```bash
-cd "$(sl root)/www" && hh --identify <SymbolName> --json --reason '<why>'
-```
-
-It prints each declaration's file, line, and kind; `--json` is mandatory. Qualify
-methods as `'<Class>::<method>'`; bare method names return `[]`. For unknown names,
-search `www` for `class <Name>`, `interface <Name>`, or `function <method>`.
-"####
-    );
 }
 
 pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<ClientCheckEnv, Raised> {
@@ -2167,39 +2175,40 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     if ultrahelp || argv_has("--help") || argv_has("-help") {
         print!("{}", help(ultrahelp));
         let _ = std::io::stdout().flush();
-        // `Hack_event_logger.help ~kind:(if ultrahelp then "ultrahelp" else
-        // "help")`: a no-op in the OSS build.
-        log_help(from_default, || {});
+        log_help(|| crate::hack_event_logger::help(if ultrahelp { "ultrahelp" } else { "help" }));
+        maybe_inject_early_agent_help();
         stdlib_exit(0)
     }
 
     if argv_has("--agent-help") {
-        print_agent_help();
-        // `Hack_event_logger.agent_help`: a no-op in the OSS build.
-        log_help(from_default, || {});
+        set_up_early_logger();
+        crate::client_agent_help::show_explicit_help();
         stdlib_exit(0)
     }
 
-    let args = RefCell::new(Vec::new());
-    let first_positional = Cell::new(true);
-    let add_positional = |arg: String| -> Res {
-        if first_positional.replace(false) && arg.eq_ignore_ascii_case(client_command::command_name(cmd)) {
+    let positional_args = RefCell::new(Vec::new());
+    let is_first_positional_arg = Cell::new(true);
+    let command = client_command::command_name(cmd);
+    let looks_like_file = |arg: &str| {
+        let final_component = arg.rsplit('/').next().unwrap_or_default();
+        final_component.rsplit_once('.').is_some_and(|(_, extension)| !extension.is_empty())
+    };
+    let add_positional_arg = |arg: String| -> Res {
+        if is_first_positional_arg.replace(false) && arg.eq_ignore_ascii_case(command) {
             return Ok(());
         }
-        let looks_like_file = arg.rsplit('/').next().unwrap_or_default()
-            .rsplit_once('.').is_some_and(|(_, extension)| !extension.is_empty());
-        if saw_single.get() && (arg == "-" || looks_like_file) {
+        if saw_single.get() && (arg == "-" || looks_like_file(&arg)) {
             add_single(arg)
         } else if arg == "-" {
             Err(Exn::Bad("unknown option '-'".to_string()))
         } else {
-            args.borrow_mut().push(arg);
+            positional_args.borrow_mut().push(arg);
             Ok(())
         }
     };
     let mut specs = to_arg_specs(options);
-    specs.insert(0, ("-".to_string(), Spec::Unit(Box::new(|| add_positional("-".to_string()))), String::new()));
-    match parse_options(specs, &usage, &mut |arg| add_positional(arg)) {
+    specs.insert(0, ("-".to_string(), Spec::Unit(Box::new(|| add_positional_arg("-".to_string()))), String::new()));
+    match parse_options(specs, &usage, &mut |arg| add_positional_arg(arg)) {
         Ok(()) => (),
         Err(Raised::ParseError(ArgError {
             message,
@@ -2215,7 +2224,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         Err(e) => return Err(e),
     };
 
-    let args = args.into_inner();
+    let args = positional_args.into_inner();
     validate_check_args(&invalid_warning_codes.borrow());
 
     if output_json.get() && output_jsonl.get() {
@@ -2850,7 +2859,7 @@ pub fn parse_download_saved_state_args() -> Result<HeavyCommand, Raised> {
 
 /// The `Exit_status.Exit_with` that a spec's function raised is the `Err`.
 pub fn parse_args(from_default: &str) -> Result<Command, ExitWith> {
-    common_argspecs::FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = None);
+    common_argspecs::FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = None);
     let command = parse_command();
     let result = match command {
         CommandKeyword::CKNone | CommandKeyword::CKCheck => {
@@ -2878,6 +2887,7 @@ pub fn parse_args(from_default: &str) -> Result<Command, ExitWith> {
         // reproduce what [Arg.parse] used to do here.
         Err(Raised::Help(message)) => {
             print!("{}", message);
+            maybe_inject_early_agent_help();
             stdlib_exit(0)
         }
         Err(Raised::ParseError(ArgError { message, usage })) => {

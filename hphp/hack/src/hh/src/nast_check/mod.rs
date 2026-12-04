@@ -305,7 +305,7 @@ fn run_checks(ctx: &Ctx, program: &nast::Program) -> Vec<Diagnostic> {
         def(ctx, d, &mut errors);
         // The standalone checker has no typing environment for class initialization.
         if let nast::Def::Class(c) = d {
-            nast_init_check::class_(ctx, c, &mut errors);
+            nast_init_check::class_without_typing_env(ctx, c, &mut errors);
         }
     }
     errors.0

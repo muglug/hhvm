@@ -13,6 +13,25 @@ use crate::exception;
 use crate::relative_path::RelativePath;
 use crate::telemetry;
 
+pub fn is_initialized() -> bool {
+    false
+}
+
+pub fn client_init(
+    _agent_session_id: Option<&str>,
+    _init_id: &str,
+    _from: &str,
+    _is_interactive: bool,
+    _custom_columns: &[(String, String)],
+    _root: &crate::path::T,
+) {
+}
+
+pub fn set_hhconfig_version(_version: Option<&str>) {}
+pub fn set_rollout_group(_group: Option<&str>) {}
+pub fn set_rollout_flags(_flags: &crate::hack_event_logger_types::RolloutFlags) {}
+pub fn help(_kind: &str) {}
+pub fn agent_help(_injected: bool) {}
 pub fn flush() {}
 
 /// (Added for the file watchers.)

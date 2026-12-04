@@ -254,7 +254,7 @@ fn verify_targ_valid<TP: TparamFields>(
                     Some(reification),
                     emit_error,
                 );
-                typing_reified_check::UnionValidator.validate_hint(
+                typing_reified_check::union_validator().validate_hint(
                     env,
                     targ,
                     Some(reification),

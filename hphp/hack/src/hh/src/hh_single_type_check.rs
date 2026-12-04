@@ -6,7 +6,7 @@
 //! Port of the error mode of `hh_single_type_check.ml` (`Errors`): parse,
 //! name and declare the files and the builtins (`parse_name_and_decl`), then
 //! typecheck each file (`check_file`) and print the sorted diagnostics
-//! (`print_error_list`). See `hh/PORTING.md`.
+//! (`print_diagnostics_list`). See `hh/PORTING.md`.
 //!
 //! The command line is parsed by `main.rs` into [`Flags`]; [`make_tcopt`]
 //! makes the options of them as `parse_options` does. The other modes of
@@ -300,35 +300,33 @@ pub fn install(ctx: &Arc<Ctx>) {
     diagnostics::set_code_agnostic_fixme(ctx.tco.code_agnostic_fixme);
 }
 
-/// `parse_name_and_decl` (the parsing half: `parse_and_name`): parses each
-/// file, which records its parse errors and its fixmes, and gives the AST to
-/// the AST provider. The shallow declarations are already in the `Ctx`;
-/// then the classes of each file are folded (`Decl.make_env`).
-///
-/// (`Naming_global.ndecl_file_and_get_conflict_files` is not called: it
-/// only binds the names in the reverse naming table and returns the conflict
-/// files, which the OCaml ignores here; the names are bound by
-/// `Ctx::declare_file`.)
+/// Records the parsing diagnostics and fixmes for each file and provides its AST.
+fn parse_and_name(ctx: &Arc<Ctx>, files: &[relative_path::T]) {
+    for fn_ in files {
+        diagnostics::run_in_context(fn_.clone(), || {
+            let popt = crate::provider_context::get_popt(ctx).clone();
+            let contents = ctx
+                .files
+                .get(pos::RelativePath::from(fn_))
+                .unwrap_or_default();
+            let parsed_file = crate::full_fidelity_ast::defensive_program(
+                None, None, None, None, popt, fn_, &contents,
+            );
+            crate::ast_provider::provide_ast_hint(
+                ctx,
+                fn_,
+                parsed_file.ast,
+                crate::ast_provider::ParseType::Full,
+            );
+        })
+    }
+}
+
+/// Collect the parsing and declaration diagnostics. The caller has already
+/// bound names through `Ctx::declare_file` and populated the shallow declarations.
 pub fn parse_name_and_decl(ctx: &Arc<Ctx>, files: &[relative_path::T]) -> diagnostics::T {
-    let (errors, ()) = diagnostics::do_(None, || {
-        for fn_ in files {
-            diagnostics::run_in_context(fn_.clone(), || {
-                let popt = crate::provider_context::get_popt(ctx).clone();
-                let contents = ctx
-                    .files
-                    .get(pos::RelativePath::from(fn_))
-                    .unwrap_or_default();
-                let parsed_file = crate::full_fidelity_ast::defensive_program(
-                    None, None, None, None, popt, fn_, &contents,
-                );
-                crate::ast_provider::provide_ast_hint(
-                    ctx,
-                    fn_,
-                    parsed_file.ast,
-                    crate::ast_provider::ParseType::Full,
-                );
-            })
-        }
+    let (diagnostics, ()) = diagnostics::do_(None, || {
+        parse_and_name(ctx, files);
         // Relative_path.Map.iter files_info ~f:(fun fn _ ->
         //     Decl.make_env ~sh:Shared_mem.Uses ctx fn)
         let mut files_info: Vec<&relative_path::T> = files.iter().collect();
@@ -338,24 +336,23 @@ pub fn parse_name_and_decl(ctx: &Arc<Ctx>, files: &[relative_path::T]) -> diagno
             crate::decl::make_env(ctx, fn_);
         }
     });
-    errors
+    diagnostics
 }
 
 /// `check_file`: typechecks each file, and merges its diagnostics into
-/// `errors`.
+/// `diagnostics`.
 pub fn check_file(
     ctx: &Arc<Ctx>,
-    errors: diagnostics::T,
+    mut diagnostics: diagnostics::T,
     files: &[relative_path::T],
 ) -> diagnostics::T {
-    let mut errors = errors;
     for fn_ in files {
         let full_ast = crate::ast_provider::get_ast(true, ctx, fn_);
-        let (new_errors, _tast) =
+        let (new_diagnostics, _tast) =
             crate::typing_check_job::calc_errors_and_tast(ctx, None, fn_, full_ast);
-        errors = diagnostics::merge(errors, new_errors);
+        diagnostics = diagnostics::merge(diagnostics, new_diagnostics);
     }
-    errors
+    diagnostics
 }
 
 /// `print_error format ?oc l`: renders `l` in `format` on `oc`.
@@ -379,32 +376,32 @@ pub fn print_error(
     let _ = oc.write_all(formatter(&absolute_errors).as_bytes());
 }
 
-/// `write_error_list format errors oc max_errors`: the sorted diagnostics
+/// `write_diagnostics_list format diagnostics oc max_errors`: the sorted diagnostics
 /// (at most `max_errors` of them) and the summary of `format` on `oc`, or
 /// `No errors`. This is the output of the batch mode (`--batch-files`),
 /// with which the test suites are run. Returns whether there were errors
 /// (`Diagnostics.has_errors`).
-pub fn write_error_list(
+pub fn write_diagnostics_list(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     oc: &mut dyn std::io::Write,
     max_errors: Option<usize>,
 ) -> bool {
-    let has_errors = diagnostics::has_errors(None, &errors);
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    let (shown_errors, dropped_errors) = match max_errors {
-        Some(max_errors) => errors.split_at(max_errors.min(errors.len())),
-        None => (&errors[..], &[][..]),
+    let has_errors = diagnostics::has_errors(None, &diagnostics);
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    let (shown_diagnostics, dropped_diagnostics) = match max_errors {
+        Some(max_errors) => diagnostics_list.split_at(max_errors.min(diagnostics_list.len())),
+        None => (&diagnostics_list[..], &[][..]),
     };
-    if !errors.is_empty() {
-        for e in shown_errors {
+    if !diagnostics_list.is_empty() {
+        for e in shown_diagnostics {
             print_error(format, oc, e);
         }
         if let Some(summary) = diagnostics::format_summary(
             format,
-            errors.len() as isize,
+            diagnostics_list.len() as isize,
             0,
-            Some(dropped_errors.len() as isize),
+            Some(dropped_diagnostics.len() as isize),
             max_errors.map(|n| n as isize),
         ) {
             let _ = oc.write_all(summary.as_bytes());
@@ -416,30 +413,30 @@ pub fn write_error_list(
     has_errors
 }
 
-/// `print_error_list format errors max_errors`: as [`write_error_list`],
+/// `print_diagnostics_list format diagnostics max_errors`: as [`write_diagnostics_list`],
 /// but the diagnostics and the summary go to stderr, and `No errors` to
 /// stdout. Returns whether there were errors (`Diagnostics.has_errors`).
-pub fn print_error_list(
+pub fn print_diagnostics_list(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     max_errors: Option<usize>,
 ) -> bool {
-    let has_errors = diagnostics::has_errors(None, &errors);
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    let (shown_errors, dropped_errors) = match max_errors {
-        Some(max_errors) => errors.split_at(max_errors.min(errors.len())),
-        None => (&errors[..], &[][..]),
+    let has_errors = diagnostics::has_errors(None, &diagnostics);
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    let (shown_diagnostics, dropped_diagnostics) = match max_errors {
+        Some(max_errors) => diagnostics_list.split_at(max_errors.min(diagnostics_list.len())),
+        None => (&diagnostics_list[..], &[][..]),
     };
-    if !errors.is_empty() {
+    if !diagnostics_list.is_empty() {
         let mut stderr = Stderr;
-        for e in shown_errors {
+        for e in shown_diagnostics {
             print_error(format, &mut stderr, e);
         }
         if let Some(summary) = diagnostics::format_summary(
             format,
-            errors.len() as isize,
+            diagnostics_list.len() as isize,
             0,
-            Some(dropped_errors.len() as isize),
+            Some(dropped_diagnostics.len() as isize),
             max_errors.map(|n| n as isize),
         ) {
             output_string_stderr(summary.as_bytes());
@@ -451,13 +448,13 @@ pub fn print_error_list(
     has_errors
 }
 
-/// `print_errors format errors max_errors`
-pub fn print_errors(
+/// `print_diagnostics format diagnostics max_errors`
+pub fn print_diagnostics(
     format: diagnostics::Format,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     max_errors: Option<usize>,
 ) -> bool {
-    print_error_list(format, errors, max_errors)
+    print_diagnostics_list(format, diagnostics, max_errors)
 }
 
 // `Stdlib.stderr` is a buffered channel, flushed when the program exits after

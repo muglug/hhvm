@@ -33,6 +33,7 @@ use crate::typing_defs_core::Ty;
 use crate::typing_defs_core::Ty_;
 use crate::typing_defs_core::mk;
 use crate::typing_defs_core::t_shape_map;
+use crate::typing_defs_core::t_shape_field;
 use crate::typing_defs_core::t_shape_map::TShapeField;
 use crate::typing_make_type as make_type;
 use crate::typing_reason as reason;
@@ -70,10 +71,10 @@ fn int_keys(
     while top > bottom {
         acc_i.insert(
             0,
-            TshapeFieldName::TSFregexGroup(PosString(
+            t_shape_field::make(TshapeFieldName::TSFregexGroup(PosString(
                 pos_or_decl::of_raw_pos(p.clone()),
                 top.to_string(),
-            )),
+            ))),
         );
         top -= 1;
     }
@@ -94,10 +95,10 @@ fn keys_aux(
             res
         }
         [(name, number), t @ ..] => {
-            let mut new_acc = vec![TshapeFieldName::TSFlitStr(PosByteString(
+            let mut new_acc = vec![t_shape_field::make(TshapeFieldName::TSFlitStr(PosByteString(
                 pos_or_decl::of_raw_pos(p.clone()),
                 BString::from(name.as_str()),
-            ))];
+            )))];
             new_acc.extend(int_keys(p, top, *number, vec![]));
             new_acc.extend(acc);
             keys_aux(p, number - 1, t, new_acc)
@@ -155,10 +156,10 @@ fn type_match(p: &Pos, s: &[u8], flags: &[Cflag]) -> Result<Ty, Error> {
     }
     // Any Regex\Match will contain the entire matched substring at key 0
     shape_map.insert(
-        TShapeField(TshapeFieldName::TSFregexGroup(PosString(
+        TShapeField(t_shape_field::make(TshapeFieldName::TSFregexGroup(PosString(
             pos_or_decl::of_raw_pos(p.clone()),
             "0".to_string(),
-        ))),
+        )))),
         sft,
     );
     Ok(make_type::closed_shape(r, shape_map))

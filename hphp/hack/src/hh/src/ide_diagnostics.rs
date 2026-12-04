@@ -39,14 +39,14 @@ fn convert_error(
 pub fn convert(
     _ctx: &provider_context::T,
     entry: &Arc<provider_context::Entry>,
-    errors: Vec<(FinalizedDiagnostic, isize)>,
+    diagnostics: Vec<(FinalizedDiagnostic, isize)>,
 ) -> Vec<client_ide_message::Diagnostic> {
     // `Ast_provider.compute_cst ~ctx ~entry` (it sets the source text of the
     // entry, so the positions are always extracted).
     let (source_text, tree) = crate::ast_provider::compute_cst(entry);
     let classish_positions = classish_positions::extract(&tree, &source_text, &entry.path);
     let classish_positions = classish_positions::map(crate::pos::to_absolute, &classish_positions);
-    errors
+    diagnostics
         .into_iter()
         .map(|error| convert_error(&classish_positions, error))
         .collect()

@@ -97,6 +97,8 @@ pub mod hh_json_helpers;
 pub mod hh_logger;
 #[cfg(feature = "port")]
 pub mod hh_single_type_check;
+#[cfg(feature = "port")]
+pub mod hhbc_string_utils;
 #[cfg(any(feature = "port", feature = "server"))]
 pub mod i_map;
 #[cfg(any(feature = "port", feature = "server"))]
@@ -826,6 +828,8 @@ pub mod build_options;
 pub mod build_id;
 #[cfg(feature = "server")]
 pub mod cli_args;
+#[cfg(feature = "server")]
+pub mod client_agent_help;
 #[cfg(feature = "server")]
 pub mod client_args;
 #[cfg(feature = "server")]
