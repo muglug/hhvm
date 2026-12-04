@@ -9,7 +9,7 @@ RUN install -d -o builder -g builder /src
 WORKDIR /src
 COPY --chown=builder:builder . /src/
 USER builder
-ENV HHVM_OSS_C_COMPILER=clang HHVM_OSS_CXX_COMPILER=clang++ HHVM_OSS_JOBS=6
+ENV HHVM_OSS_C_COMPILER=clang HHVM_OSS_CXX_COMPILER=clang++ HHVM_OSS_JOBS=8
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Keep phase changes, sampled progress, and final diagnostics in the CodeBuild log.
 RUN build/oss_build.sh 2>&1 | awk '/^>>>/ || NR % 500 == 0 {print substr($0, 1, 500); fflush()} {tail[NR % 40] = $0} END {for (i = NR > 40 ? NR - 39 : 1; i <= NR; i++) print tail[i % 40]}'
