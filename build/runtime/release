@@ -16,6 +16,7 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
     exit 1
   fi
   project=flags-hhvm-runtime
+  python3 build/runtime/check-build-limit.py "$project"
   id=$(aws codebuild start-build --project-name "$project" --source-version "$commit" \
     --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
   echo "AWS CodeBuild: $id"
