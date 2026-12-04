@@ -1,0 +1,36 @@
+name: Publish ARM64 HHVM runtime
+on:
+  push:
+    tags: ['hhvm-runtime-v*']
+
+concurrency:
+  group: hhvm-runtime-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'muglug/hhvm' && github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.HHVM_RUNTIME_RELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 14400
+      - name: Publish ARM64 runtime using AWS CodeBuild
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_TROUBLESHOOTING_ACCOUNT: ${{ vars.RUNTIME_TROUBLESHOOTING_ACCOUNT }}
+          RUNTIME_PRIOR_ATTEMPTS: ${{ vars.HHVM_RUNTIME_PRIOR_ATTEMPTS }}
+        run: build/runtime/release
+      - name: Publish runtime image reference
+        uses: actions/upload-artifact@v4
+        with:
+          name: hhvm-runtime
+          path: ${{ runner.temp }}/hhvm-runtime.json
+          if-no-files-found: error
