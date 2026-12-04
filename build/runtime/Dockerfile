@@ -1,4 +1,7 @@
 FROM ubuntu:26.04 AS compiler
+# The CodeBuild worker returns ENOSYS when Resolute tar extracts nested paths.
+# Use Noble's GNU tar in the compiler stage for archive compatibility.
+COPY --from=ubuntu:24.04 /usr/bin/tar /usr/local/bin/tar
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends sudo git ca-certificates curl lld clang build-essential && \
     useradd -m -s /bin/bash builder && echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
