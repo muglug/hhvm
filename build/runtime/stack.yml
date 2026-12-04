@@ -85,7 +85,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds']
+                Action: ['codebuild:StartBuild', 'codebuild:BatchGetBuilds', 'codebuild:ListBuildsForProject']
                 Resource: !GetAtt Project.Arn
               - Effect: Allow
                 Action: ecr:DescribeImages
