@@ -160,8 +160,7 @@ pub fn go(
 ) -> exit_status::T {
     let server_status::T {
         liveness,
-        error_list,
-        dropped_count,
+        diagnostics: server_status::Diagnostics { error_list, error_count, warning_count },
         last_recheck_stats,
         file_watcher_clock: _,
     } = status;
@@ -169,62 +168,39 @@ pub fn go(
         crate::server_local_config_qe::log_agent_error_format_exposure();
     }
     let stale_msg = is_stale_msg(liveness);
+    let passed = error_count == 0;
+    let dropped_count = error_count + warning_count - error_list.len() as isize;
+    let all_hidden = error_list.is_empty() && dropped_count > 0;
     if output_jsonl {
         let error_format = diagnostics::format_or_default(error_format);
         for e in &error_list {
             crate::client_jsonl_printer::print_diagnostic(error_format, e);
         }
-        let (error_count, warning_count) = diagnostics::count_errors_and_warnings(&error_list);
-        let passed = error_count == 0;
         crate::client_jsonl_printer::print_summary(passed, error_count, warning_count);
-        if passed {
-            exit_status::T::NoError
-        } else {
-            exit_status::T::TypeError
-        }
+    } else if output_json || ((error_format.is_none() && !is_interactive || error_list.is_empty()) && !all_hidden) {
+        server_error::print_diagnostics(
+            &mut std::io::stdout(), stale_msg.as_deref(), output_json, error_format,
+            &error_list, passed, None, last_recheck_stats.as_ref(),
+        );
     } else {
-        let error_count = if output_json
-            || (error_format.is_none() && !is_interactive)
-            || error_list.is_empty()
-        {
-            server_error::print_error_list(
-                &mut std::io::stdout(),
-                stale_msg.as_deref(),
-                output_json,
-                error_format,
-                &error_list,
-                last_recheck_stats.as_ref(),
-            );
-            0
-        } else {
-            let error_format = diagnostics::format_or_default(error_format);
-            for e in &error_list {
-                print_diagnostic(error_format, e);
-            }
-            let (error_count, warning_count) =
-                diagnostics::count_errors_and_warnings(&error_list);
-            if let Some(msg) = diagnostics::format_summary(
-                error_format,
-                error_count,
-                warning_count,
-                Some(dropped_count),
-                max_errors,
-            ) {
-                printf(&msg)
-            }
-            // [stale_msg] ultimately comes from [Server_main.query_notifier], and says whether the check
-            // reflects data from a sync file watcher query, or just whatever has arrived asynchronously
-            // so far.
-            if let Some(msg) = &stale_msg {
-                printf(msg)
-            }
-            error_count
-        };
-        if error_count == 0 {
-            exit_status::T::NoError
-        } else {
-            exit_status::T::TypeError
+        let error_format = diagnostics::format_or_default(error_format);
+        for e in &error_list {
+            print_diagnostic(error_format, e);
         }
+        if let Some(msg) = diagnostics::format_summary(
+            if all_hidden { Format::Context } else { error_format },
+            error_count, warning_count, Some(dropped_count), max_errors.map(|n| n.max(0)),
+        ) {
+            printf(&msg);
+        }
+        if let Some(msg) = stale_msg {
+            printf(&msg);
+        }
+    }
+    if passed || (output_json && !output_jsonl) {
+        exit_status::T::NoError
+    } else {
+        exit_status::T::TypeError
     }
 }
 

@@ -236,7 +236,7 @@ pub fn finale_data_of_yojson(json: &yojson::T) -> Result<FinaleData, String> {
 
 /// The constant constructors of `Exit_status.t`, in the order of the type:
 /// the OCaml integer of each is its index.
-pub const CONSTANT_CONSTRUCTORS: [&str; 71] = [
+pub const CONSTANT_CONSTRUCTORS: [&str; 72] = [
     "No_error",
     "Input_error",
     "Kill_error",
@@ -291,6 +291,7 @@ pub const CONSTANT_CONSTRUCTORS: [&str; 71] = [
     "Shared_mem_assertion_failure",
     "Hash_table_full",
     "IDE_new_client_connected",
+    "IDE_select_error",
     "Lazy_decl_bug",
     "Decl_heap_elems_bug",
     "Parser_heap_build_error",

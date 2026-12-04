@@ -870,14 +870,14 @@ pub(crate) fn simplify_subtype_shape_splat(
                     )
                 };
             match (
-                row::as_row(norm_sub.clone()),
-                row::as_row(norm_super.clone()),
+                row::row_ref(&norm_sub),
+                row::row_ref(&norm_super),
             ) {
                 (None, _) | (_, None) => simplify_normalized(env, norm_sub, norm_super),
                 (Some(norm_sub), Some(norm_super)) => {
-                    let simple_sub = row::as_simple(&norm_sub);
-                    let simple_super = row::as_simple(&norm_super);
-                    let super_is_top_shape = match &simple_super {
+                    let simple_sub = row::simple_ref(norm_sub);
+                    let simple_super = row::simple_ref(norm_super);
+                    let super_is_top_shape = match simple_super {
                         Some(ShapeTypeSimple {
                             fields: s_fields,
                             unknown_value: s_unknown_value,
@@ -889,12 +889,12 @@ pub(crate) fn simplify_subtype_shape_splat(
                         // [shape(...)] is the top row. Its [supportdyn] counterpart still
                         // imposes dynamic-support obligations on every field.
                         valid(env)
-                    } else if row::is_bottom(&norm_sub) {
+                    } else if row::is_bottom(norm_sub) {
                         valid(env)
-                    } else if row::is_bottom(&norm_super) {
+                    } else if row::is_bottom(norm_super) {
                         // A non-bottom subrow may still be opaque and constrained to [nothing].
-                        let ty_sub = row::to_ty(r_sub.clone(), &norm_sub);
-                        let ty_super = row::to_ty(r_super.clone(), &norm_super);
+                        let ty_sub = row::to_ty(r_sub.clone(), norm_sub);
+                        let ty_super = row::to_ty(r_super.clone(), norm_super);
                         simplify_(
                             subtype_env,
                             this_ty,
@@ -910,8 +910,8 @@ pub(crate) fn simplify_subtype_shape_splat(
                             env,
                         )
                     } else {
-                        let sv_sub = typing_corners::spread_tyvar_ids(&norm_sub);
-                        let sv_super = typing_corners::spread_tyvar_ids(&norm_super);
+                        let sv_sub = typing_corners::spread_tyvar_ids(norm_sub);
+                        let sv_super = typing_corners::spread_tyvar_ids(norm_super);
                         match (sv_sub.as_slice(), sv_super.as_slice()) {
                             ([_, _, ..], _) if subtype_env.report_ambiguous_shape_splat => {
                                 tl::SubtypeProp::AmbiguousShapeSplat(sv_sub.clone())
@@ -930,8 +930,8 @@ pub(crate) fn simplify_subtype_shape_splat(
                                     }),
                                 ) => {
                                     if typing_defs_core::same_type_origin(
-                                        &origin_super,
-                                        &origin_sub,
+                                        origin_super,
+                                        origin_sub,
                                     ) {
                                         // Same origin fast path
                                         valid(env)
@@ -942,12 +942,17 @@ pub(crate) fn simplify_subtype_shape_splat(
                                             env,
                                             this_ty,
                                             super_like,
-                                            (supportdyn_sub, r_sub.clone(), kind_sub, &fdm_sub),
+                                            (
+                                                supportdyn_sub,
+                                                r_sub.clone(),
+                                                kind_sub.clone(),
+                                                fdm_sub,
+                                            ),
                                             (
                                                 supportdyn_super,
                                                 r_super.clone(),
-                                                kind_super,
-                                                &fdm_super,
+                                                kind_super.clone(),
+                                                fdm_super,
                                             ),
                                         )
                                     }
@@ -962,8 +967,8 @@ pub(crate) fn simplify_subtype_shape_splat(
                                         this_ty,
                                         super_like,
                                         &r_sub,
-                                        &norm_sub,
-                                        &norm_super,
+                                        norm_sub,
+                                        norm_super,
                                     )
                                 }
                             },
@@ -976,8 +981,8 @@ pub(crate) fn simplify_subtype_shape_splat(
                                     this_ty,
                                     super_like,
                                     &r_sub,
-                                    &norm_sub,
-                                    &norm_super,
+                                    norm_sub,
+                                    norm_super,
                                     &sv_super,
                                 )
                             }
@@ -990,8 +995,8 @@ pub(crate) fn simplify_subtype_shape_splat(
                                     this_ty,
                                     super_like,
                                     &r_sub,
-                                    &norm_sub,
-                                    &norm_super,
+                                    norm_sub,
+                                    norm_super,
                                     &sv_sub,
                                 )
                             }
@@ -1006,9 +1011,9 @@ pub(crate) fn simplify_subtype_shape_splat(
                                     this_ty,
                                     super_like,
                                     &r_sub,
-                                    &norm_sub,
+                                    norm_sub,
                                     *sub_v,
-                                    &norm_super,
+                                    norm_super,
                                     *super_v,
                                 )
                             }
@@ -1019,9 +1024,9 @@ pub(crate) fn simplify_subtype_shape_splat(
                                 let solved_super = typing_corners::solve_spread_vars(
                                     env,
                                     r_sub.clone(),
-                                    &norm_super,
+                                    norm_super,
                                 );
-                                let prop_sub = match row::as_row(solved_super.clone()) {
+                                let prop_sub = match row::row_ref(&solved_super) {
                                     Some(super_) => subrow_infer_sub(
                                         subtype_env,
                                         env,
@@ -1029,12 +1034,12 @@ pub(crate) fn simplify_subtype_shape_splat(
                                         this_ty,
                                         super_like,
                                         &r_sub,
-                                        &norm_sub,
-                                        &super_,
+                                        norm_sub,
+                                        super_,
                                         &sv_sub,
                                     ),
                                     None => {
-                                        let ty_sub = row::to_ty(r_sub.clone(), &norm_sub);
+                                        let ty_sub = row::to_ty(r_sub.clone(), norm_sub);
                                         let ty_super = row::normalized_to_ty(
                                             env,
                                             r_super.clone(),
@@ -1059,9 +1064,9 @@ pub(crate) fn simplify_subtype_shape_splat(
                                 let solved_sub = typing_corners::solve_spread_vars(
                                     env,
                                     r_sub.clone(),
-                                    &norm_sub,
+                                    norm_sub,
                                 );
-                                let prop_super = match row::as_row(solved_sub.clone()) {
+                                let prop_super = match row::row_ref(&solved_sub) {
                                     Some(sub_) => subrow_infer_super(
                                         subtype_env,
                                         env,
@@ -1069,14 +1074,14 @@ pub(crate) fn simplify_subtype_shape_splat(
                                         this_ty,
                                         super_like,
                                         &r_sub,
-                                        &sub_,
-                                        &norm_super,
+                                        sub_,
+                                        norm_super,
                                         &sv_super,
                                     ),
                                     None => {
                                         let ty_sub =
                                             row::normalized_to_ty(env, r_sub.clone(), solved_sub);
-                                        let ty_super = row::to_ty(r_super.clone(), &norm_super);
+                                        let ty_super = row::to_ty(r_super.clone(), norm_super);
                                         simplify_(
                                             subtype_env,
                                             this_ty,
@@ -1118,6 +1123,13 @@ pub(crate) fn subrow_splat(
     sub: &row::T,
     super_: &row::T,
 ) -> tl::SubtypeProp {
+    let ty_sub = row::to_ty(r.clone(), sub);
+    let ty_super = row::to_ty(r.clone(), super_);
+    if crate::typing_defs::equal_locl_ty(&ty_sub, &ty_super)
+        && typing_corners::splat_elem::compare(&ty_sub, &ty_super).is_eq()
+    {
+        return valid(env);
+    }
     let labels = typing_corners::subrow_labels(cache, env, sub, super_, r.clone());
     let mut acc = valid(env);
     for label in labels.iter() {
@@ -1389,6 +1401,31 @@ pub(crate) fn subrow_infer_super(
     acc
 }
 
+/// A required suffix field hides every earlier spread at this label. When the
+/// opposite row is simple too, there are no live parameters on either side
+/// and the only corner obligation is the direct comparison of these fields.
+fn masked_simple_fields(
+    suffix: &row::T,
+    other: &row::T,
+    label: Option<&TShapeField>,
+) -> Option<(ShapeFieldType, ShapeFieldType)> {
+    let label = label?;
+    let suffix_field = row::simple_ref(suffix)?.fields.get(label)?;
+    if suffix_field.optional {
+        return None;
+    }
+    let other = row::simple_ref(other)?;
+    let other_field = other
+        .fields
+        .get(label)
+        .cloned()
+        .unwrap_or_else(|| ShapeFieldType {
+            optional: true,
+            ty: other.unknown_value.clone(),
+        });
+    Some((suffix_field.clone(), other_field))
+}
+
 /// Build a shape lower bound for the spread variable, using fresh type variables
 /// for fields it may contribute. Generate per-field constraints relating the
 /// subtype's fields to those variables and to fields contributed by the prefix
@@ -1491,6 +1528,21 @@ pub(crate) fn subrow_infer_super_part_at(
         optional: true,
         ty: make_type::nothing(r.clone()),
     };
+    if let Some((fd_super, fd_sub)) = masked_simple_fields(super_post, sub, label) {
+        let prop = subrow_subfield(
+            subtype_env,
+            env,
+            this_ty,
+            super_like,
+            r,
+            None,
+            None,
+            label,
+            fd_sub,
+            fd_super,
+        );
+        return Ok((absent, prop));
+    }
     let live_names = {
         // (The arguments of `union` are evaluated right to left;
         // `row_live_spread_at` has no effect.)
@@ -1841,6 +1893,21 @@ pub(crate) fn subrow_infer_sub_part_at(
         optional: true,
         ty: make_type::mixed(r.clone()),
     };
+    if let Some((fd_sub, fd_super)) = masked_simple_fields(sub_post, super_, label) {
+        let prop = subrow_subfield(
+            subtype_env,
+            env,
+            this_ty,
+            super_like,
+            r,
+            None,
+            None,
+            label,
+            fd_sub,
+            fd_super,
+        );
+        return Ok((top, prop));
+    }
     let live_names = {
         // (The arguments of `union` are evaluated right to left;
         // `row_live_spread_at` has no effect.)

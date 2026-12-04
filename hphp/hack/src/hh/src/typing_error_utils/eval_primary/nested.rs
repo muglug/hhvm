@@ -292,7 +292,7 @@ pub mod eval_shape {
         let claim = Lazy::new(move || {
             Message(
                 pos,
-                format!("Shape field name is {} class constant", ty_name.force()).into(),
+                format!("Shape field name is {}", ty_name.force()).into(),
             )
         });
         let reasons = Lazy::new(move || {

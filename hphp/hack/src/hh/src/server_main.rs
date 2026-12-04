@@ -512,12 +512,13 @@ fn run_once_and_exit_with_save_state_result(
     {
         let stdout = std::io::stdout();
         let mut out = std::io::BufWriter::new(stdout.lock());
-        server_error::print_error_list_with_save_state_result(
+        server_error::print_diagnostics(
             &mut out,
             None,
             server_args::json_mode(options),
             Some(Format::Raw),
             &error_list,
+            !has_errors,
             save_state_result.as_ref(),
             None,
         );

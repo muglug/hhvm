@@ -222,22 +222,18 @@ pub mod const_value {
         }
     }
 
-    /// Values used only for shape key normalisation.
-    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    pub enum ConcreteValue {
-        SKVInt(String),
-        SKVString(String),
-    }
-
-    pub fn concrete_value(member_name: &str, value: &T) -> Option<ConcreteValue> {
+    pub fn concrete_value(
+        member_name: &str,
+        value: &T,
+    ) -> Option<oxidized::typing_defs_core::ShapeKeyValue> {
+        use oxidized::file_info::Int64;
+        use oxidized::typing_defs_core::ShapeKeyValue::*;
         match value {
-            ConstValue::CVInt(value) => Some(ConcreteValue::SKVInt(value.to_string())),
-            ConstValue::CVLargeInt(value) => Some(ConcreteValue::SKVInt(value.clone())),
-            ConstValue::CVString(value) => Some(ConcreteValue::SKVString(value.clone())),
-            ConstValue::CVLabel => Some(ConcreteValue::SKVString(member_name.to_string())),
-            ConstValue::CVNameof(value) => Some(ConcreteValue::SKVString(
-                crate::utils::strip_ns(value).to_string(),
-            )),
+            ConstValue::CVInt(value) => Some(SKVInt(Int64(*value as i64))),
+            ConstValue::CVLargeInt(value) => value.parse().ok().map(|n| SKVInt(Int64(n))),
+            ConstValue::CVString(value) => Some(SKVString(value.as_bytes().into())),
+            ConstValue::CVLabel => Some(SKVString(member_name.into())),
+            ConstValue::CVNameof(value) => Some(SKVString(crate::utils::strip_ns(value).into())),
             ConstValue::CVAbsent | ConstValue::CVConstAccess(_, _) => None,
         }
     }

@@ -271,8 +271,8 @@ def filter_temp_hhi_path(text):
     # (verify.py's rule; then the hhi directory of `hh_single_type_check`,
     # `Tempfile.with_tempdir` under the real path of /tmp, whatever is below
     # it: both the OCaml and `hh single` extract the hhi files there.)
-    text = re.sub(r"/tmp/[^/]*/([a-zA-Z0-9_]+\.hhi)", "/tmp/hhi_dir/\\1", text)
-    return re.sub(r"/private/tmp/[A-Za-z0-9]+/", "/tmp/hhi_dir/", text)
+    text = re.sub(r"/private/tmp/[A-Za-z0-9]+/", "/tmp/hhi_dir/", text)
+    return re.sub(r"/tmp/[^/]*/([a-zA-Z0-9_]+\.hhi)", "/tmp/hhi_dir/\\1", text)
 
 
 def strip_lines(text):
@@ -418,7 +418,7 @@ def resolve_suite(s):
 
 def expand_suite(path, rule):
     """[(suite path, rule index)]: a directory that no rule covers, with
-    rules in its subdirectories (`ide_code_actions`, `refactor_sd`), is the
+    rules in its subdirectories (`ide_code_actions`), is the
     list of those; `rule` "all" is every rule of the dune file."""
     args, origin = find_rule(path, 0)
     if origin == "default" and os.path.isdir(path):

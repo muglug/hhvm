@@ -265,7 +265,7 @@ pub fn to_user_diagnostic(error: NamingError) -> Diagnostic {
             vec![(decl_pos, "Alias definition is here.".to_string())],
         ),
         FieldNameAlreadyBound(pos) => {
-            err(Code::FdNameAlreadyBound, pos, "Field name already bound")
+            err(Code::FdNameAlreadyBound, pos, "This shape field has the same key as another field")
         }
         NamedVariadicTypeDisallowed(pos) => err(
             Code::NamedVariadicTypeDisallowed,
@@ -426,7 +426,7 @@ pub fn to_user_diagnostic(error: NamingError) -> Diagnostic {
             } else if in_req_extends {
                 "This type `this` cannot be used in a `require extends` clause"
             } else {
-                "The type `this` cannot be used as a constraint on a class generic, or as the type of a static member variable"
+                "The type `this` cannot be used as a constraint on a class generic"
             };
             err(Code::ThisMustBeReturn, pos, msg)
         }

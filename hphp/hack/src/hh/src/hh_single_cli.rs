@@ -34,8 +34,6 @@ const FLAGS_WITH_VALUE: &[&str] = &[
     "--config",
     "--error-format",
     "--extra-builtin",
-    "--allowed-fixme-codes-strict",
-    "--allowed-decl-fixme-codes",
     "--packages-config-path",
     "--out-extension",
     "--max-errors",
@@ -63,24 +61,6 @@ fn error_format_of_args(args: &[String]) -> Option<hh::diagnostics::Format> {
         }
     }
     error_format
-}
-
-/// `comma_string_to_iset` of `hh_single_type_check`: `"1, 2,3"`.
-fn comma_string_to_iset(s: &str) -> Result<oxidized::i_set::ISet> {
-    s.split(',')
-        .map(|c| c.trim_start_matches(' '))
-        .filter(|c| !c.is_empty())
-        .map(|c| Ok(c.parse::<isize>()?))
-        .collect()
-}
-
-/// `bool_of_string`, as `Arg.Bool` parses its argument.
-fn bool_of_string(s: &str) -> Result<bool> {
-    match s {
-        "true" => Ok(true),
-        "false" => Ok(false),
-        _ => bail!("wrong argument `{s}`; expected a boolean"),
-    }
 }
 
 /// `set_mode x ()`: a second mode is an error.
@@ -199,23 +179,6 @@ fn check_single_exn(
             "--config" => flags.config_overrides.push(next("key=value")?),
             "--extra-builtin" => extra_builtins.push(PathBuf::from(next("a path")?)),
             "--no-builtins" => no_builtins = true,
-            "--deregister-attributes" => flags.deregister_attributes = Some(true),
-            "--auto-namespace-map" => {
-                #[cfg(feature = "port")]
-                {
-                    flags.auto_namespace_map = Some(
-                        hh::server_config::convert_auto_namespace_to_map(&next("a JSON object")?)
-                            .map_err(|e| anyhow::anyhow!("{:?}", e))?,
-                    )
-                }
-                #[cfg(not(feature = "port"))]
-                {
-                    let json = next("a JSON object")?;
-                    let map: std::collections::BTreeMap<String, String> =
-                        serde_json::from_str(&json)?;
-                    flags.auto_namespace_map = Some(map.into_iter().collect())
-                }
-            }
             "--no-strict-contexts" => flags.strict_contexts = false,
             "--run-simplihack" => {
                 flags.skip_tast_checks = true;
@@ -228,16 +191,8 @@ fn check_single_exn(
             }
             "--max-errors" => max_errors = Some(next("a number")?.parse()?),
             "--log-inference-constraints" => flags.log_inference_constraints = Some(true),
-            "--timeout" => flags.timeout = Some(int(next("a number")?)?),
-            "--hh-log-level" => {
-                let key = next("a key and a level")?;
-                let level = int(it.next().context("--hh-log-level needs a level")?.clone())?;
-                flags.log_levels.insert(key, level);
-            }
             "--skip-hierarchy-checks" => flags.skip_hierarchy_checks = true,
             "--skip-tast-checks" => flags.skip_tast_checks = true,
-            "--skip-check-under-dynamic" => flags.skip_check_under_dynamic = true,
-            "--implicit-pess" | "--enable-supportdyn-hint" => flags.enable_supportdyn_hint = true,
             "--explicit-pess" => {
                 flags.enable_supportdyn_hint = true;
                 custom_hhi_path = Some(next("a directory")?)
@@ -259,34 +214,6 @@ fn check_single_exn(
                 next("a file")?;
                 not_ported_flags.push("--memtrace")
             }
-            "--glean-reponame" => flags.glean_reponame = next("a name")?,
-            "--disable-xhp-element-mangling" => flags.disable_xhp_element_mangling = true,
-            "--keep-user-attributes" => flags.keep_user_attributes = true,
-            "--enable-xhp-class-modifier" => flags.enable_xhp_class_modifier = true,
-            "--allowed-fixme-codes-strict" => {
-                flags.allowed_fixme_codes_strict = Some(comma_string_to_iset(&next("codes")?)?)
-            }
-            "--allowed-decl-fixme-codes" => {
-                flags.allowed_decl_fixme_codes = Some(comma_string_to_iset(&next("codes")?)?)
-            }
-            "--consider-type-const-enforceable" => flags.consider_type_const_enforceable = true,
-            "--interpret-soft-types-as-like-types" => {
-                flags.interpret_soft_types_as_like_types = true
-            }
-            "--meth-caller-only-public-visibility" => {
-                flags.meth_caller_only_public_visibility = bool_of_string(&next("a bool")?)?
-            }
-            // `Arg.Int (( := ) explicit_consistent_constructors)`: 1 for
-            // traits, 2 for all.
-            "--explicit-consistent-constructors" => {
-                flags.explicit_consistent_constructors = int(next("a level")?)?
-            }
-            // 1 for abstract constants, 2 for all.
-            "--require-types-class-consts" => {
-                flags.require_types_class_consts = int(next("a number")?)?
-            }
-            "--profile-top-level-definitions" => flags.profile_top_level_definitions = true,
-            "--type-printer-fuel" => flags.type_printer_fuel = int(next("a number")?)?,
             "--enable-global-access-check" => flags.enable_global_access_check = true,
             "--overwrite-loop-iteration-upper-bound" => {
                 flags.loop_iteration_upper_bound = Some(int(next("a number")?)?)

@@ -175,56 +175,52 @@ fn check_shape_key_value(
     cls: &cls::T,
     cc: &nast::ClassConst,
 ) {
-    let tcopt = typing_env::get_tcopt(env);
-    if tcopt.po.include_const_shape_key_values {
-        let class_name = utils::strip_ns(&c.name.1).to_string();
-        let const_name = cc.id.1.clone();
-        let error = match &cc.kind {
-            aast::ClassConstKind::CCAbstract(_) => {
-                Some(primary::shape::T::ShapeKeyClassConstIsAbstract {
-                    pos: pos.clone(),
-                    decl_pos: cc.id.0.clone(),
-                    class_name,
-                    const_name,
-                })
-            }
-            aast::ClassConstKind::CCConcrete(value)
-                if matches!(
-                    &value.2,
-                    aast::Expr_::Nameof(cid) if matches!(&cid.2, aast::ClassId_::CIself)
-                ) && crate::ast_defs::is_c_trait(c.kind) =>
-            {
-                Some(primary::shape::T::ShapeKeyClassConstNameofSelfInTrait {
-                    pos: pos.clone(),
-                    value_pos: crate::aast_utils::get_expr_pos(value),
-                    class_name,
-                    const_name,
-                })
-            }
-            aast::ClassConstKind::CCConcrete(value) => {
-                let recorded_value = typing_env::get_const(env, cls, &const_name)
-                    .and_then(|const_| {
-                        typing_defs::const_value::concrete_value(&const_name, &const_.value)
-                    });
-                match recorded_value {
-                    Some(_) => None,
-                    None => {
-                        emit_shape_key_const_value_unresolvable(
-                            env,
-                            pos,
-                            pos_or_decl::of_raw_pos(crate::aast_utils::get_expr_pos(value)),
-                            class_name,
-                            const_name,
-                            primary::shape::ShapeKeyConstValueUnresolvableConstKind::ClassConst,
-                        );
-                        None
-                    }
+    let class_name = utils::strip_ns(&c.name.1).to_string();
+    let const_name = cc.id.1.clone();
+    let error = match &cc.kind {
+        aast::ClassConstKind::CCAbstract(_) => {
+            Some(primary::shape::T::ShapeKeyClassConstIsAbstract {
+                pos: pos.clone(),
+                decl_pos: cc.id.0.clone(),
+                class_name,
+                const_name,
+            })
+        }
+        aast::ClassConstKind::CCConcrete(value)
+            if matches!(
+                &value.2,
+                aast::Expr_::Nameof(cid) if matches!(&cid.2, aast::ClassId_::CIself)
+            ) && crate::ast_defs::is_c_trait(c.kind) =>
+        {
+            Some(primary::shape::T::ShapeKeyClassConstNameofSelfInTrait {
+                pos: pos.clone(),
+                value_pos: crate::aast_utils::get_expr_pos(value),
+                class_name,
+                const_name,
+            })
+        }
+        aast::ClassConstKind::CCConcrete(value) => {
+            let recorded_value = typing_env::get_const(env, cls, &const_name).and_then(|const_| {
+                typing_defs::const_value::concrete_value(&const_name, &const_.value)
+            });
+            match recorded_value {
+                Some(_) => None,
+                None => {
+                    emit_shape_key_const_value_unresolvable(
+                        env,
+                        pos,
+                        pos_or_decl::of_raw_pos(crate::aast_utils::get_expr_pos(value)),
+                        class_name,
+                        const_name,
+                        primary::shape::ShapeKeyConstValueUnresolvableConstKind::ClassConst,
+                    );
+                    None
                 }
             }
-        };
-        if let Some(error) = error {
-            typing_error_utils::add_typing_error(&typing_error::shape(error), env)
         }
+    };
+    if let Some(error) = error {
+        typing_error_utils::add_typing_error(&typing_error::shape(error), env)
     }
 }
 
@@ -236,9 +232,7 @@ fn check_shape_key_use(
     class_const: &ClassConst,
 ) {
     if crate::ast_defs::is_c_enum(cls::kind(cls)) {
-        let tcopt = typing_env::get_tcopt(env);
-        if tcopt.po.include_enum_member_values
-            && typing_defs::const_value::concrete_value(const_name, &class_const.value).is_none()
+        if typing_defs::const_value::concrete_value(const_name, &class_const.value).is_none()
         {
             emit_shape_key_const_value_unresolvable(
                 env,
@@ -992,15 +986,19 @@ pub fn shapes_idx_not_null(env: &mut Env, shape_ty: Ty, fld: &nast::Expr) -> Ty 
 ///
 /// Typing rules for Shapes::idx
 ///
-///     e : ?shape(?sfn => t, ...)
-///     ----------------------------
-///     Shapes::idx(e, sfn) : ?t
+/// ```text
+/// e : ?shape(?sfn => t, ...)
+/// ----------------------------
+/// Shapes::idx(e, sfn) : ?t
+/// ```
 ///
 ///  Typing rules when the shape has a like type:
 ///
-///     e : ~?shape(?sfn => t, ...)
-///     ----------------------------
-///     Shapes::idx(e, sfn) : ~?t
+/// ```text
+/// e : ~?shape(?sfn => t, ...)
+/// ----------------------------
+/// Shapes::idx(e, sfn) : ~?t
+/// ```
 ///
 /// [`idx_without_default env shape_type field`] returns the type of
 /// Shapes::idx($s) where $s has type [shape_type]
@@ -1327,20 +1325,16 @@ fn get_field_info(env: &mut Env, key: &ShapeFieldName) -> (Pos, Option<(String, 
                 (key_pos, Some((cls.clone(), ty)))
             }
             decl_entry::T::Found(cd) => {
-                // Match the sketchy Tany logic of C::class keys
-                match typing_env::get_const(env, &cd, "class") {
-                    None => {
-                        let ty = typing_env::fresh_type_error(env, p.clone());
-                        (key_pos, Some((cls.clone(), ty)))
-                    }
-                    Some(cc) => {
-                        let (ty_err_opt, ty) = typing_phase::localize_no_subst(env, true, &cc.ty);
-                        if let Some(ty_err) = ty_err_opt {
-                            typing_error_utils::add_typing_error(&ty_err, env)
-                        }
-                        (key_pos, Some((cls.clone(), ty)))
-                    }
+                let r = typing_reason::witness(p.clone());
+                let (err, class_ty, _) = typing_phase::localize_targs_and_check_constraints(
+                    crate::typing_defs_core::nonexact(), false, cls::pos(&cd), p.clone(),
+                    Some(false), env, &ast_defs::Id(p.clone(), cls.clone()), r.clone(),
+                    &cls::tparams(&cd), vec![],
+                );
+                if let Some(err) = err {
+                    typing_error_utils::add_typing_error(&err, env);
                 }
+                (key_pos, Some((cls.clone(), make_type::classname(r, vec![class_ty]))))
             }
         },
         ShapeFieldName::SFclassConst(ast_defs::Id(_p, cls), (p, y)) => {

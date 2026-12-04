@@ -1915,22 +1915,6 @@ pub fn nullable_as_expression<'n, 'a>(n: &'n Node<'a>) -> NullableAsExpression<'
     }
 }
 
-pub struct UpcastExpression<'n, 'a> {
-    pub left_operand: &'n Node<'a>,
-    pub operator: &'n Node<'a>,
-    pub right_operand: &'n Node<'a>,
-}
-
-pub fn upcast_expression<'n, 'a>(n: &'n Node<'a>) -> UpcastExpression<'n, 'a> {
-    debug_assert_eq!(n.kind, SyntaxKind::UpcastExpression);
-    let c = &n.children;
-    UpcastExpression {
-        left_operand: &c[0],
-        operator: &c[1],
-        right_operand: &c[2],
-    }
-}
-
 pub struct ConditionalExpression<'n, 'a> {
     pub test: &'n Node<'a>,
     pub question: &'n Node<'a>,
@@ -3431,7 +3415,6 @@ pub fn field_count(kind: SyntaxKind) -> Option<usize> {
         SyntaxKind::IsExpression => Some(3),
         SyntaxKind::AsExpression => Some(3),
         SyntaxKind::NullableAsExpression => Some(3),
-        SyntaxKind::UpcastExpression => Some(3),
         SyntaxKind::ConditionalExpression => Some(5),
         SyntaxKind::EvalExpression => Some(4),
         SyntaxKind::IssetExpression => Some(4),

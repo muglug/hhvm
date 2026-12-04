@@ -665,10 +665,46 @@ mod shape_acc {
     }
 }
 
+/// Keep a single simple operand in its original node. The field accumulator is
+/// only needed when two adjacent shape operands actually merge.
+#[derive(Clone, Debug)]
+enum ShapeRun {
+    Single(Ty),
+    Merged(Reason, shape_acc::T),
+}
+
+impl ShapeRun {
+    fn prepend(&self, left: &ShapeTypeSimple, env: &mut Env) -> Self {
+        let (reason, acc) = match self {
+            Self::Single(ty) => {
+                let Ty_::Tshape(ShapeType::ShapeSimple(right)) = get_node(ty) else {
+                    unreachable!("a shape run starts with a simple shape")
+                };
+                (
+                    get_reason(ty),
+                    shape_acc::merge_shape(left, &shape_acc::of_simple(right.clone()), env),
+                )
+            }
+            Self::Merged(reason, right) => (reason, shape_acc::merge_shape(left, right, env)),
+        };
+        Self::Merged(reason.clone(), acc)
+    }
+
+    fn to_ty(&self, env: &mut Env) -> Ty {
+        match self {
+            Self::Single(ty) => ty.clone(),
+            Self::Merged(reason, acc) => mk((
+                reason.clone(),
+                Ty_::Tshape(ShapeType::ShapeSimple(shape_acc::to_simple(env, acc))),
+            )),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum MergeElem {
     Empty,
-    Merging(Reason, shape_acc::T),
+    Merging(ShapeRun),
     Bottom(Reason),
 }
 
@@ -680,16 +716,9 @@ fn finalize(env: &mut Env, merge_elem: MergeElem, elems: Vec<Ty>, sd: bool) -> M
             // The whole type is [nothing].
             MergeResult::Full(make_type::nothing(reason), false)
         }
-        (MergeElem::Merging(reason, shape_acc), true) => {
-            let shape = shape_acc::to_simple(env, &shape_acc);
-            MergeResult::Full(
-                mk((reason, Ty_::Tshape(ShapeType::ShapeSimple(shape)))),
-                sd,
-            )
-        }
-        (MergeElem::Merging(reason, shape_acc), false) => {
-            let shape = shape_acc::to_simple(env, &shape_acc);
-            let elem = mk((reason, Ty_::Tshape(ShapeType::ShapeSimple(shape))));
+        (MergeElem::Merging(run), true) => MergeResult::Full(run.to_ty(env), sd),
+        (MergeElem::Merging(run), false) => {
+            let elem = run.to_ty(env);
             let mut l = Vec::with_capacity(elems.len() + 1);
             l.push(elem);
             l.extend(elems);
@@ -859,10 +888,9 @@ fn loop_(
                 // through to the error case below
             }
             // -- Start accumulating ----------------------------------------------
-            (Ty_::Tshape(ShapeType::ShapeSimple(shape)), MergeElem::Empty) => {
+            (Ty_::Tshape(ShapeType::ShapeSimple(_)), MergeElem::Empty) => {
                 // Start accumulating the merged shape
-                let shape = shape.clone();
-                merge_elem = MergeElem::Merging(ty_reason, shape_acc::of_simple(shape));
+                merge_elem = MergeElem::Merging(ShapeRun::Single(ty.clone()));
                 sd = sd || sd_elem;
             }
             // Keep both [Tshape] cases before [splat_is_nothing]: otherwise nested
@@ -872,7 +900,7 @@ fn loop_(
             // Any bottom element exposed by flattening is still handled by the loop.
             (
                 Ty_::Tshape(ShapeType::ShapeSplat(ShapeTypeSplat { ss_elems })),
-                MergeElem::Empty | MergeElem::Merging(_, _),
+                MergeElem::Empty | MergeElem::Merging(_),
             ) => {
                 sd = sd || sd_elem;
                 // `List.rev (List.mapi (fun index ty -> (index :: path, ty)) ss_elems)
@@ -884,16 +912,15 @@ fn loop_(
             // -- Merge simple shapes ---------------------------------------------
             (
                 Ty_::Tshape(ShapeType::ShapeSimple(shape_left)),
-                MergeElem::Merging(reason, shape_right),
+                MergeElem::Merging(run),
             ) => {
-                let reason = reason.clone();
-                let shape = shape_acc::merge_shape(shape_left, shape_right, env);
+                let run = run.prepend(shape_left, env);
                 st.nothing_cache.inference_env_may_have_changed();
-                merge_elem = MergeElem::Merging(reason, shape);
+                merge_elem = MergeElem::Merging(run);
                 sd = sd || sd_elem;
             }
             // -- Merge with bottom as the left element ---------------------------
-            (_, MergeElem::Empty | MergeElem::Merging(_, _))
+            (_, MergeElem::Empty | MergeElem::Merging(_))
                 if splat_is_nothing(&st.nothing_cache, env, &ty) =>
             {
                 // speading [nothing] gives us the bottom row: a row in which the
@@ -909,14 +936,12 @@ fn loop_(
             // inside, localization has already expanded it to its definition.
             (
                 Ty_::Tgeneric(_) | Ty_::Tnewtype(_, _, _) | Ty_::Tvar(_),
-                MergeElem::Merging(shape_reason, shape_acc),
+                MergeElem::Merging(run),
             ) => {
-                let shape_reason = shape_reason.clone();
-                let shape = shape_acc::to_simple(env, shape_acc);
+                let elem_shape = run.to_ty(env);
                 st.nothing_cache.inference_env_may_have_changed();
                 // `ty :: elem :: elems`
-                let elem = mk((shape_reason, Ty_::Tshape(ShapeType::ShapeSimple(shape))));
-                elems.push_front(elem);
+                elems.push_front(elem_shape);
                 elems.push_front(ty.clone());
                 merge_elem = MergeElem::Empty;
                 sd = sd || sd_elem;
@@ -927,16 +952,15 @@ fn loop_(
                 sd = sd || sd_elem;
             }
             // -- Spread dynamic as an open row with dynamic as upper bound -------
-            (Ty_::Tdynamic(_), MergeElem::Merging(reason, shape_right)) => {
+            (Ty_::Tdynamic(_), MergeElem::Merging(run)) => {
                 let shape_left = ShapeTypeSimple {
                     origin: TypeOrigin::MissingOrigin,
                     unknown_value: ty.clone(),
                     fields: TShapeMap::new(),
                 };
-                let reason = reason.clone();
-                let shape = shape_acc::merge_shape(&shape_left, shape_right, env);
+                let run = run.prepend(&shape_left, env);
                 st.nothing_cache.inference_env_may_have_changed();
-                merge_elem = MergeElem::Merging(reason, shape);
+                merge_elem = MergeElem::Merging(run);
                 sd = sd || sd_elem;
             }
             (Ty_::Tdynamic(_), MergeElem::Empty) => {
@@ -945,7 +969,10 @@ fn loop_(
                     unknown_value: ty.clone(),
                     fields: TShapeMap::new(),
                 };
-                merge_elem = MergeElem::Merging(ty_reason, shape_acc::of_simple(shape));
+                merge_elem = MergeElem::Merging(ShapeRun::Single(mk((
+                    ty_reason,
+                    Ty_::Tshape(ShapeType::ShapeSimple(shape)),
+                ))));
                 sd = sd || sd_elem;
             }
             // -- Distribute a union operand --------------------------------------
@@ -979,13 +1006,11 @@ fn loop_(
                 );
             }
             // -- Error conditions ------------------------------------------------
-            (_, MergeElem::Merging(shape_reason, shape_acc)) => {
-                let shape_reason = shape_reason.clone();
+            (_, MergeElem::Merging(run)) => {
                 let elem_err = st.error_tyvar(&path, &ty_reason, env);
-                let shape = shape_acc::to_simple(env, shape_acc);
+                let elem_shape = run.to_ty(env);
                 st.nothing_cache.inference_env_may_have_changed();
                 // `elem_err :: elem_shape :: elems`
-                let elem_shape = mk((shape_reason, Ty_::Tshape(ShapeType::ShapeSimple(shape))));
                 elems.push_front(elem_shape);
                 elems.push_front(elem_err);
                 st.add_splat_not_a_shape_error(&path, &ty_reason, &mut errs);
@@ -1160,10 +1185,24 @@ pub mod row {
 
     pub type Simple = (Reason, ShapeTypeSimple);
 
+    /// A simple shape operand retains its shared type node. Projections of the same
+    /// row at successive labels can reuse its field map.
+    #[derive(Clone, Debug)]
+    pub struct ShapeOperand(Ty);
+
+    impl ShapeOperand {
+        fn view(&self) -> Simple {
+            let Ty_::Tshape(ShapeType::ShapeSimple(shape)) = get_node(&self.0) else {
+                unreachable!("ShapeOperand contains a simple shape")
+            };
+            (get_reason(&self.0).clone(), shape.clone())
+        }
+    }
+
     #[derive(Clone, Debug)]
     pub enum AfterOpaque {
         End,
-        NextShape(Simple, Box<AfterShape>),
+        NextShape(ShapeOperand, Box<AfterShape>),
         NextOpaque(opaque::T, Box<AfterOpaque>),
     }
 
@@ -1175,7 +1214,7 @@ pub mod row {
 
     #[derive(Clone, Debug)]
     pub enum AfterOpaqueNonempty {
-        FirstShape(Simple, AfterShape),
+        FirstShape(ShapeOperand, AfterShape),
         FirstOpaque(opaque::T, AfterOpaque),
     }
 
@@ -1191,7 +1230,7 @@ pub mod row {
         TypeVariable(Ty),
         Newtype(Ty),
         OpaqueFirst(opaque::T, AfterOpaqueNonempty),
-        ShapeFirst(Simple, opaque::T, AfterOpaque),
+        ShapeFirst(ShapeOperand, opaque::T, AfterOpaque),
     }
 
     /// `type normalized` (abstract in the `.mli`)
@@ -1209,6 +1248,13 @@ pub mod row {
         match normalized.0 {
             NormalizedRepr::NormalizedRow(row) => Some(row),
             NormalizedRepr::NormalizedUnion(_) | NormalizedRepr::NormalizedIntersection(_) => None,
+        }
+    }
+
+    pub(crate) fn row_ref(normalized: &Normalized) -> Option<&T> {
+        match &normalized.0 {
+            NormalizedRepr::NormalizedRow(row) => Some(row),
+            _ => None,
         }
     }
 
@@ -1242,7 +1288,7 @@ pub mod row {
 
         #[derive(Clone, Debug)]
         enum Repr {
-            Shape(Simple),
+            Shape(ShapeOperand),
             Opaque(opaque::T),
         }
 
@@ -1254,22 +1300,19 @@ pub mod row {
 
         pub fn view(element: &T) -> View {
             match &element.0 {
-                Repr::Shape(shape) => View::Shape(shape.clone()),
+                Repr::Shape(shape) => View::Shape(shape.view()),
                 Repr::Opaque(opaque) => View::Opaque(opaque.clone()),
             }
         }
 
         pub fn ty(element: &T) -> Ty {
             match &element.0 {
-                Repr::Shape((reason, shape)) => mk((
-                    reason.clone(),
-                    Ty_::Tshape(ShapeType::ShapeSimple(shape.clone())),
-                )),
+                Repr::Shape(shape) => shape.0.clone(),
                 Repr::Opaque(opaque) => opaque::ty(opaque),
             }
         }
 
-        pub(super) fn shape(shape: Simple) -> T {
+        pub(super) fn shape(shape: ShapeOperand) -> T {
             T(Repr::Shape(shape))
         }
 
@@ -1291,8 +1334,12 @@ pub mod row {
     }
 
     pub fn as_simple(row: &T) -> Option<ShapeTypeSimple> {
+        simple_ref(row).cloned()
+    }
+
+    pub(crate) fn simple_ref(row: &T) -> Option<&ShapeTypeSimple> {
         match &row.0 {
-            Repr::Simple(shape) => Some(shape.clone()),
+            Repr::Simple(shape) => Some(shape),
             Repr::Bottom
             | Repr::TypeParameter(_)
             | Repr::TypeVariable(_)
@@ -1336,7 +1383,10 @@ pub mod row {
     fn elements(row: &T) -> Vec<element::T> {
         match &row.0 {
             Repr::Bottom => vec![],
-            Repr::Simple(shape) => vec![element::shape((typing_reason::none(), shape.clone()))],
+            Repr::Simple(shape) => vec![element::shape(ShapeOperand(mk((
+                typing_reason::none(),
+                Ty_::Tshape(ShapeType::ShapeSimple(shape.clone())),
+            ))))],
             Repr::TypeParameter(ty) | Repr::TypeVariable(ty) | Repr::Newtype(ty) => {
                 vec![element::opaque(opaque::of_ty(ty.clone()))]
             }
@@ -1368,10 +1418,10 @@ pub mod row {
     /// Eliminate a row without exposing its normalized representation.
     /// [elements] receives the spread-position sequence for every inhabited row
     /// that is not a simple shape.
-    pub fn fold<A>(
-        row: &T,
+    pub fn fold<'a, A>(
+        row: &'a T,
         bottom: impl FnOnce() -> A,
-        simple: impl FnOnce(&ShapeTypeSimple) -> A,
+        simple: impl FnOnce(&'a ShapeTypeSimple) -> A,
         fold_elements: impl FnOnce(Vec<element::T>) -> A,
     ) -> A {
         match &row.0 {
@@ -1385,13 +1435,9 @@ pub mod row {
         }
     }
 
-    fn shape_of_ty(ty: &Ty) -> Option<Simple> {
-        match get_node(ty) {
-            Ty_::Tshape(ShapeType::ShapeSimple(shape)) => {
-                Some((get_reason(ty).clone(), shape.clone()))
-            }
-            _ => None,
-        }
+    fn shape_of_ty(ty: &Ty) -> Option<ShapeOperand> {
+        matches!(get_node(ty), Ty_::Tshape(ShapeType::ShapeSimple(_)))
+            .then(|| ShapeOperand(ty.clone()))
     }
 
     // (The components of the OCaml constructors are evaluated from right to
@@ -1513,6 +1559,14 @@ pub mod row {
         env: &mut Env,
     ) -> (Option<TyErr>, Normalized) {
         let elems = match shape_ty {
+            // A simple row with named fields passes through merge unchanged.
+            // Empty shapes still pass through its identity rule for the unknown field.
+            ShapeType::ShapeSimple(shape) if !shape.fields.is_empty() => {
+                return (
+                    None,
+                    Normalized(NormalizedRepr::NormalizedRow(of_simple(shape))),
+                );
+            }
             ShapeType::ShapeSimple(_) => vec![mk((reason.clone(), Ty_::Tshape(shape_ty)))],
             ShapeType::ShapeSplat(ShapeTypeSplat { ss_elems }) => ss_elems,
         };

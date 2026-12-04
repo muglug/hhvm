@@ -83,7 +83,6 @@ pub struct Env {
     errors: RefCell<Vec<NamingPhaseError>>,
     pub consistent_ctor_level: isize,
     pub active_experimental_features: HashSet<FeatureName>,
-    typed_open_shapes: bool,
     named_variadic_type: bool,
     variadic_named_parameters: bool,
 }
@@ -109,7 +108,6 @@ impl Env {
             errors: RefCell::new(vec![]),
             consistent_ctor_level: tco.tco_explicit_consistent_constructors,
             active_experimental_features,
-            typed_open_shapes: tco.tco_typed_open_shapes,
             named_variadic_type: tco.tco_named_variadic_type,
             variadic_named_parameters: tco.tco_variadic_named_parameters,
         }
@@ -130,10 +128,6 @@ impl Env {
 
     pub fn into_errors(self) -> Vec<NamingPhaseError> {
         self.errors.into_inner()
-    }
-
-    pub fn typed_open_shapes(&self) -> bool {
-        self.typed_open_shapes
     }
 
     pub fn named_variadic_type(&self) -> bool {

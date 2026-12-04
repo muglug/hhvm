@@ -42,6 +42,7 @@ fn flush(oc: &mut dyn std::io::Write) {
 fn get_error_list_json(
     error_format: Option<Format>,
     error_list: &[FinalizedDiagnostic],
+    passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) -> yojson::T {
@@ -56,24 +57,11 @@ fn get_error_list_json(
         | Format::Plain
         | Format::PlainHighlighted => None,
     };
-    let (error_list, did_pass) = match error_list {
-        [] => (vec![], true),
-        error_list => {
-            let passed = !error_list.iter().any(|error| match error.severity {
-                Severity::Err => true,
-                Severity::Warning { .. } => false,
-            });
-            (
-                error_list
-                    .iter()
-                    .map(|e| user_diagnostic::to_json(human_formatter, |s| s, e))
-                    .collect(),
-                passed,
-            )
-        }
-    };
+    let error_list = error_list.iter()
+        .map(|e| user_diagnostic::to_json(human_formatter, |s| s, e))
+        .collect();
     let properties = vec![
-        ("passed".to_string(), yojson::T::Bool(did_pass)),
+        ("passed".to_string(), yojson::T::Bool(passed)),
         ("errors".to_string(), yojson::T::List(error_list)),
         ("version".to_string(), hh_version::version_json()),
     ];
@@ -108,10 +96,11 @@ fn print_error_list_json(
     oc: &mut dyn std::io::Write,
     error_format: Option<Format>,
     error_list: &[FinalizedDiagnostic],
+    passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) {
-    let res = get_error_list_json(error_format, error_list, save_state_result, recheck_stats);
+    let res = get_error_list_json(error_format, error_list, passed, save_state_result, recheck_stats);
     // `Yojson.Safe.to_channel`: the compact form, with no newline.
     output_string(oc, &yojson::to_string(&res));
     flush(oc);
@@ -125,23 +114,25 @@ pub fn print_error_list(
     error_list: &[FinalizedDiagnostic],
     recheck_stats: Option<&telemetry::T>,
 ) {
-    print_error_list_with_save_state_result(oc, stale_msg, output_json, error_format, error_list, None, recheck_stats)
+    let passed = !error_list.iter().any(|e| matches!(e.severity, Severity::Err));
+    print_diagnostics(oc, stale_msg, output_json, error_format, error_list, passed, None, recheck_stats)
 }
 
 /// `print_error_list oc ~stale_msg ~output_json ~error_format ~error_list
 /// ~save_state_result ~recheck_stats`, as the OCaml had it before
 /// `--save-state` was removed (the saved-state producer uses it).
-pub fn print_error_list_with_save_state_result(
+pub fn print_diagnostics(
     oc: &mut dyn std::io::Write,
     stale_msg: Option<&str>,
     output_json: bool,
     error_format: Option<Format>,
     error_list: &[FinalizedDiagnostic],
+    passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) {
     if output_json {
-        print_error_list_json(oc, error_format, error_list, save_state_result, recheck_stats)
+        print_error_list_json(oc, error_format, error_list, passed, save_state_result, recheck_stats)
     } else if error_list.is_empty() {
         output_string(oc, "No errors!\n")
     } else {

@@ -103,6 +103,7 @@ pub struct RolloutFlags {
     pub only_fetch_remote_old_decl_during_init: bool,
     /// Include non-class declarations in remote old decl fetching.
     pub remote_old_decl_fetching_include_non_class: bool,
+    pub populate_old_decl_hashes: bool,
     /// POC: @mojpc2, preserve Rust shallow decls when invalidating folded decls
     pub disable_rust_provider_shallow_decl_invalidation: bool,
     /// Whether user-defined class attributes are ignored when computing fanout.
@@ -131,6 +132,7 @@ pub struct RolloutFlags {
     pub enable_fanout_aware_distc: bool,
     /// POC: @ljw, hh_client should read errors from errors.bin
     pub consume_streaming_errors: bool,
+    pub inject_agent_help: bool,
     /// Whether hh --single may reuse cached server diagnostics.
     pub status_single_use_cached_diagnostics: bool,
     /// POC: @bobren - fanout threshold where we trigger hh_distc
@@ -143,13 +145,12 @@ pub struct RolloutFlags {
     pub ide_load_naming_table_on_disk: bool,
     /// POC: @nzthomas, if clientIDEDaemon is loading a naming table from disk instead of Manifold, set a globalrev distance threshold
     pub ide_naming_table_update_threshold: isize,
+    pub lwt_libev_engine: bool,
     /// POC: @bobren, use new fancy compressed dep graph that is 25% the size of the old one
     pub use_compressed_dep_graph: bool,
     /// POC: @bobren, whether to allow hh_server to fetch saved state (thus overriding load_state_natively setting on Sandcastle)
     pub load_state_natively_v4: bool,
     pub saved_state_rollouts: crate::saved_state_rollouts::T,
-    /// POC: @nzthomas, if true then saved state loading will only pass specific files to zstd shellout
-    pub zstd_decompress_by_file: bool,
     /// POC: @catg - whether the client shows warnings by default.
     pub warnings_default_all: bool,
     /// Whether Watchman is enabled for Server_notifier after config overrides.

@@ -150,13 +150,12 @@ impl Ids {
     }
 }
 
-/// The hashes are `Int64.t` in OCaml (a boxed integer) and `i64` here, so the
-/// types that hold one are converted by hand. `ocamlrep_caml_builtins::Int64`
-/// would do it, but that crate links the OCaml runtime (through
-/// `ocamlrep_ocamlpool`), which the binaries built without OCaml cannot have;
-/// the conversion is the same one, and only a binary that converts a hash
-/// refers to `caml_int64_ops`.
+/// Boxed OCaml integers used in file hashes and shape keys.
+/// Only binaries that marshal these values to OCaml refer to `caml_int64_ops`.
+pub use ocamlrep_impls::Int64;
+
 mod ocamlrep_impls {
+    use eq_modulo_pos::EqModuloPos;
     use ocamlrep::Allocator;
     use ocamlrep::CUSTOM_TAG;
     use ocamlrep::FromError;
@@ -177,8 +176,21 @@ mod ocamlrep_impls {
         static caml_int64_ops: CustomOperations;
     }
 
-    #[derive(Clone, Copy)]
-    struct Int64(i64);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        Ord,
+        PartialOrd,
+        Hash,
+        EqModuloPos,
+        no_pos_hash::NoPosHash,
+        serde::Serialize,
+        serde::Deserialize
+    )]
+    pub struct Int64(pub i64);
 
     impl ToOcamlRep for Int64 {
         fn to_ocamlrep<'a, A: Allocator>(&'a self, alloc: &'a A) -> Value<'a> {

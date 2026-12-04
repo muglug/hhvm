@@ -338,6 +338,8 @@ pub mod typing_enforceability;
 #[cfg(feature = "port")]
 pub mod typing_shapes;
 #[cfg(feature = "port")]
+pub mod typing_shape_key;
+#[cfg(feature = "port")]
 pub mod typing_shape_disjointness;
 #[cfg(feature = "port")]
 pub mod typing_shape_normalize;

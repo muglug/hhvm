@@ -3364,12 +3364,18 @@ fn handle_shell_out_complete(
                 "shell-out failure: {}",
                 shell_out::process_failure_to_string(&failure)
             ));
-            let message = [stderr.as_str(), stdout.as_str(), process_status.as_str()]
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n");
+            // A cancelled query may have already written part of its result. Keep
+            // the partial output in the shell-out log, outside the LSP error.
+            let message = if code == error::RequestCancelled {
+                process_status.clone()
+            } else {
+                [stderr.as_str(), stdout.as_str(), process_status.as_str()]
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             let telemetry = make_duration_telemetry(*start_time, *end_time);
             let telemetry = telemetry::string_(None, "command_line", command_line, telemetry);
             let telemetry = telemetry::string_(None, "status", &process_status, telemetry);

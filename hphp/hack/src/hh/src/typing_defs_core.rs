@@ -446,7 +446,7 @@ pub struct TuplePredicate {
 }
 
 /// Represents the predicate of a type switch, i.e. in the expression
-/// ```
+/// ```hack
 /// if ($x is Bool) { ... } else { ... }
 /// ```
 ///
@@ -467,7 +467,7 @@ pub struct TypePredicate(pub Reason, pub TypePredicate_);
 /// A shape may specify whether or not fields are required. For example, consider
 /// this typedef:
 ///
-/// ```
+/// ```hack
 /// type ShapeWithOptionalField = shape(?'a' => ?int);
 /// ```
 ///

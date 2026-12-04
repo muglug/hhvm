@@ -62,7 +62,7 @@ fn check(
     if let Some(n) = max_seeds {
         if *n < 1 {
             reject(format!(
-                "--isolation-max-seeds must be at least 1, got {}",
+                "--isolation-max-input-files must be at least 1, got {}",
                 n
             ))?
         }
@@ -99,7 +99,7 @@ fn check(
     }
     if *seed_offset < 0 {
         reject(format!(
-            "--isolation-seed-offset cannot be negative, got {}",
+            "--isolation-skip-input-files cannot be negative, got {}",
             seed_offset
         ))?
     }
@@ -114,9 +114,9 @@ fn check(
     // Picking two says the caller means something the run cannot do, and
     // preferring one silently answers the wrong question.
     let seed_sources = [
-        ("--isolation-seed-framework", seed_framework),
-        ("--isolation-seed-list", seed_list),
-        ("--isolation-seed-dir", seed_dir),
+        ("--isolation-input-framework", seed_framework),
+        ("--isolation-input-list", seed_list),
+        ("--isolation-input-dir", seed_dir),
     ];
     let seed_sources_given: Vec<&str> = seed_sources
         .iter()
@@ -142,7 +142,7 @@ fn check(
             reject("--isolation-move-to needs the directory to move into".to_string())?
         }
         Mode::MoveTo(_) if seed_dir.is_none() => reject(
-            "--isolation-move-to moves the directory named by --isolation-seed-dir; a seed list or a framework has no directory to move"
+            "--isolation-move-to moves the directory named by --isolation-input-dir; a seed list or a framework has no directory to move"
                 .to_string(),
         )?,
         Mode::MoveTo(_) | Mode::Measure | Mode::Grow | Mode::CheckMovability => {}
@@ -157,7 +157,7 @@ fn check(
         // collectively move would always say yes and mean nothing.
         if seed_dir.is_none() && seed_list.is_none() && seed_framework.is_none() {
             reject(
-                "--isolation-movable asks about a named set of files; name it with --isolation-seed-dir, --isolation-seed-list or --isolation-seed-framework"
+                "--isolation-movable asks about a named set of files; name it with --isolation-input-dir, --isolation-input-list or --isolation-input-framework"
                     .to_string(),
             )?
         }
@@ -166,7 +166,7 @@ fn check(
         // be no for a reason the caller created.
         if max_seeds.is_some() || *seed_offset > 0 {
             reject(
-                "--isolation-max-seeds and --isolation-seed-offset take a window of the starting files, and --isolation-movable asks about all of them"
+                "--isolation-max-input-files and --isolation-skip-input-files take a window of the starting files, and --isolation-movable asks about all of them"
                     .to_string(),
             )?
         }
@@ -186,7 +186,7 @@ fn check(
     // the population, which for a large family is tens of thousands.
     if *seed_offset > 0 && max_seeds.is_none() {
         warn(&format!(
-            "--isolation-seed-offset {} without --isolation-max-seeds runs to the end of the seed list, not a window of it",
+            "--isolation-skip-input-files {} without --isolation-max-input-files runs to the end of the seed list, not a window of it",
             seed_offset
         ))
     }
@@ -251,7 +251,7 @@ mod tests {
                 max_seeds: Some(0),
                 ..options()
             }),
-            "--isolation-max-seeds must be at least 1, got 0"
+            "--isolation-max-input-files must be at least 1, got 0"
         );
         assert_eq!(
             err(Options {
@@ -286,7 +286,7 @@ mod tests {
                 seed_offset: -2,
                 ..options()
             }),
-            "--isolation-seed-offset cannot be negative, got -2"
+            "--isolation-skip-input-files cannot be negative, got -2"
         );
         assert_eq!(
             err(Options {
@@ -305,16 +305,16 @@ mod tests {
                 seed_dir: Some("d".to_string()),
                 ..options()
             }),
-            "--isolation-seed-list and --isolation-seed-dir each name where to start; pass one"
+            "--isolation-input-list and --isolation-input-dir each name where to start; pass one"
         );
         assert_eq!(
             validate(
                 false,
-                &["--isolation-grow".to_string(), "--isolation-movable".to_string()],
+                &["--isolation-grow-clusters".to_string(), "--isolation-movable".to_string()],
                 &options()
             ),
             Err(
-                "--isolation-grow and --isolation-movable each answer a different question; pass one"
+                "--isolation-grow-clusters and --isolation-movable each answer a different question; pass one"
                     .to_string()
             )
         );
@@ -335,14 +335,14 @@ mod tests {
                 seed_list: Some("l".to_string()),
                 ..options()
             }),
-            "--isolation-move-to moves the directory named by --isolation-seed-dir; a seed list or a framework has no directory to move"
+            "--isolation-move-to moves the directory named by --isolation-input-dir; a seed list or a framework has no directory to move"
         );
         assert_eq!(
             err(Options {
                 mode: Mode::CheckMovability,
                 ..options()
             }),
-            "--isolation-movable asks about a named set of files; name it with --isolation-seed-dir, --isolation-seed-list or --isolation-seed-framework"
+            "--isolation-movable asks about a named set of files; name it with --isolation-input-dir, --isolation-input-list or --isolation-input-framework"
         );
         assert_eq!(
             err(Options {
@@ -351,7 +351,7 @@ mod tests {
                 max_seeds: Some(3),
                 ..options()
             }),
-            "--isolation-max-seeds and --isolation-seed-offset take a window of the starting files, and --isolation-movable asks about all of them"
+            "--isolation-max-input-files and --isolation-skip-input-files take a window of the starting files, and --isolation-movable asks about all of them"
         );
         assert_eq!(
             validate(

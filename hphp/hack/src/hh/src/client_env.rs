@@ -249,6 +249,7 @@ pub struct ClientCheckEnv {
     pub custom_telemetry_data: Vec<(String, String)>,
     pub error_format: Option<diagnostics::Format>,
     pub force_dormant_start: bool,
+    pub force_streaming_diagnostics: bool,
     pub from: String,
     pub show_spinner: bool,
     pub ignore_hh_version: bool,

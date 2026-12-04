@@ -128,7 +128,7 @@ and constructor_type ~seen_indirection ~safe_ints name args =
       | Ident "list" -> "Vec"
       | Ident "ref" -> "std::cell::RefCell"
       | Dot (Ident "Int64", "t") ->
-        Output.add_extern_use "ocamlrep_caml_builtins::Int64";
+        Output.add_extern_use "file_info::Int64";
         "Int64"
       | id -> Convert_longident.to_rust id
     in

@@ -73,22 +73,18 @@ fn introduced_errors_are_those_not_in_the_baseline() {
     assert!(!move_error::same(&baseline, &introduced));
 }
 
-fn text(outcome: &Outcome, json: bool) -> String {
+fn text(outcome: &Outcome) -> String {
     let mut out = vec![];
-    output::print_outcome(&mut out, "a/pkg", "b/pkg", json, outcome).unwrap();
+    output::print_outcome(&mut out, "a/pkg", "b/pkg", outcome).unwrap();
     String::from_utf8(out).unwrap()
 }
 
 #[test]
-fn outcomes_as_text_and_json() {
+fn outcomes_as_json() {
     relative_path::set_prefixes_for_tests();
     let moved = Outcome::Moved { files: 2 };
     assert_eq!(
-        text(&moved, false),
-        "Moved: 2 files from a/pkg to b/pkg, with no new errors.\n"
-    );
-    assert_eq!(
-        text(&moved, true),
+        text(&moved),
         "{\"source\":\"a/pkg\",\"target\":\"b/pkg\",\"moved\":true,\"files\":2,\"refused\":null,\"blockers\":null,\"blocked_by\":null,\"new_errors\":null,\"baseline_restored\":null}\n"
     );
     assert!(matches!(
@@ -96,7 +92,7 @@ fn outcomes_as_text_and_json() {
         exit_status::T::NoError
     ));
     let refused = Outcome::Refused("why".to_string());
-    assert_eq!(text(&refused, false), "Did not run: why\n");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text(&refused)).unwrap()["refused"], "why");
     assert!(matches!(
         output::exit_status(&refused),
         exit_status::T::InputError
@@ -106,42 +102,26 @@ fn outcomes_as_text_and_json() {
         references: vec!["a/pkg/f.php".to_string()],
     }]);
     assert_eq!(
-        text(&blocked, false),
-        "Not moved: referenced from 1 file outside.\n  x.php\n"
-    );
-    assert_eq!(
-        text(&blocked, true),
+        text(&blocked),
         "{\"source\":\"a/pkg\",\"target\":\"b/pkg\",\"moved\":false,\"files\":null,\"refused\":null,\"blockers\":[\"x.php\"],\"blocked_by\":[{\"file\":\"x.php\",\"references\":[\"a/pkg/f.php\"]}],\"new_errors\":null,\"baseline_restored\":null}\n"
     );
     assert!(matches!(
         output::exit_status(&blocked),
         exit_status::T::TypeError
     ));
-    let errors: Vec<move_error::T> = (0..11)
-        .map(|i| move_error::T {
-            code: 4000 + i,
-            file: root("a/pkg/f.php"),
-            line: i,
-            message: "first\nsecond".to_string(),
-        })
-        .collect();
     let not_moved = Outcome::NotMoved {
-        errors: errors[..1].to_vec(),
+        errors: vec![move_error::T {
+            code: 4000,
+            file: root("a/pkg/f.php"),
+            line: 0,
+            message: "first\nsecond".to_string(),
+        }],
         baseline_restored: true,
     };
     assert_eq!(
-        text(&not_moved, false),
-        "Not moved: the move introduced 1 error, and it was undone.\n  4000 a/pkg/f.php:0: first\n"
-    );
-    assert_eq!(
-        text(&not_moved, true),
+        text(&not_moved),
         "{\"source\":\"a/pkg\",\"target\":\"b/pkg\",\"moved\":false,\"files\":null,\"refused\":null,\"blockers\":null,\"blocked_by\":null,\"new_errors\":[{\"code\":4000,\"file\":\"a/pkg/f.php\",\"line\":0,\"message\":\"first\\nsecond\"}],\"baseline_restored\":true}\n"
     );
-    let not_moved = Outcome::NotMoved {
-        errors,
-        baseline_restored: true,
-    };
-    assert!(text(&not_moved, false).ends_with("  4009 a/pkg/f.php:9: first\n  and 1 more\n"));
 }
 
 /// A fresh temporary directory.

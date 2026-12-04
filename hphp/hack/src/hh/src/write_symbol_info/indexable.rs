@@ -50,8 +50,10 @@ fn parse_line(s: &str) -> Result<T, Failure> {
 ///
 /// Legacy format: "prefix|rel_path", e.g.
 ///
-///     hhi|builtins_fb.hhi
-///     root|scripts/whatsapp/erl/regd/cfg/list_fb_car
+/// ```text
+/// hhi|builtins_fb.hhi
+/// root|scripts/whatsapp/erl/regd/cfg/list_fb_car
+/// ```
 ///
 /// JSON: { path = "prefix|rel_path", fanout = bool }
 ///
