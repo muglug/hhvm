@@ -328,6 +328,7 @@ pub struct T {
     pub only_fetch_remote_old_decl_during_init: bool,
     /// Include non-class declarations in remote old decl fetching.
     pub remote_old_decl_fetching_include_non_class: bool,
+    pub populate_old_decl_hashes: bool,
     /// Preserve Rust shallow decls when invalidating folded decls.
     pub disable_rust_provider_shallow_decl_invalidation: bool,
     /// Ignore user-defined class attributes when computing fanout.
@@ -355,10 +356,12 @@ pub struct T {
     pub produce_streaming_errors: bool,
     /// whether hh_client should read errors from errors.bin file
     pub consume_streaming_errors: bool,
+    pub only_default_to_streaming_when_is_tty: bool,
     /// Whether hh_client should use the agent-oriented diagnostic format.
     /// [Agent_error_format_unconfigured] means the config value was not
     /// provided.
     pub use_agent_error_format: AgentErrorFormatConfig,
+    pub inject_agent_help: bool,
     /// Use Provider_backend.Rust_provider_backend as the global provider
     /// backend, servicing File_provider, Naming_provider, and Decl_provider
     /// using the hackrs implementation.
@@ -425,6 +428,7 @@ pub struct T {
     pub ide_load_naming_table_on_disk: bool,
     /// POC: @nzthomas, if clientIDEDaemon is loading a naming table from disk instead of Manifold, set a globalrev distance threshold
     pub ide_naming_table_update_threshold: isize,
+    pub lwt_libev_engine: bool,
     /// Dump tast hashes into /tmp/hh_server/tast_hashes
     pub dump_tast_hashes: bool,
     /// List of files whose TASTs to be dumped in /tmp/hh_server/tasts.

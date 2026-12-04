@@ -1038,7 +1038,7 @@ pub fn too_long_to_run(grow: bool, total_seeds: isize, allow_long_run: bool) -> 
             ("measures", "measure")
         };
         Some(format!(
-            "{} seeds, which will take {}.\nSample it rather than covering it: --isolation-max-seeds {} {} {} seeds and stops, which is enough to see what fraction is isolatable. --isolation-seed-offset {} picks a different {}.\nOr pass --isolation-allow-long-run to {} all {}.",
+            "{} seeds, which will take {}.\nSample it rather than covering it: --isolation-max-input-files {} {} {} seeds and stops, which is enough to see what fraction is isolatable. --isolation-skip-input-files {} picks a different {}.\nOr pass --isolation-allow-long-run to {} all {}.",
             total_seeds,
             if hours >= 24. { "days" } else { "hours" },
             sample,
@@ -1059,11 +1059,11 @@ fn unreadable_seed_source(seed_list: Option<&str>, seed_dir: Option<&str>) -> Op
     let is_file = |path: &str| crate::disk::file_exists(path) && !crate::disk::is_directory(path);
     match (seed_list, seed_dir) {
         (Some(file), _) if !is_file(file) => Some(format!(
-            "{} is not a file. --isolation-seed-list takes a file of repo-relative paths, one per line.",
+            "{} is not a file. --isolation-input-list takes a file of repo-relative paths, one per line.",
             file
         )),
         (_, Some(dir)) if !crate::disk::is_directory(&seeds::absolute_dir(dir)) => Some(format!(
-            "{} is not a directory. --isolation-seed-dir takes a path relative to the repository root.",
+            "{} is not a directory. --isolation-input-dir takes a path relative to the repository root.",
             dir
         )),
         _ => None,
@@ -1081,7 +1081,7 @@ pub fn empty_seed_source(
 ) -> Option<String> {
     match (seed_framework, seed_list, seed_dir) {
         (Some(base), _, _) => Some(format!(
-            "{} has no subclasses to start from. --isolation-seed-framework takes a class name, fully qualified.",
+            "{} has no subclasses to start from. --isolation-input-framework takes a class name, fully qualified.",
             base
         )),
         (None, Some(file), _) => Some(format!(
@@ -1337,11 +1337,11 @@ mod tests {
         assert_eq!(too_long_to_run(true, 1_000_000, true), None);
         assert_eq!(
             too_long_to_run(true, 14401, false).unwrap(),
-            "14401 seeds, which will take hours.\nSample it rather than covering it: --isolation-max-seeds 400 grows 400 seeds and stops, which is enough to see what fraction is isolatable. --isolation-seed-offset 1200 picks a different 400.\nOr pass --isolation-allow-long-run to grow all 14401."
+            "14401 seeds, which will take hours.\nSample it rather than covering it: --isolation-max-input-files 400 grows 400 seeds and stops, which is enough to see what fraction is isolatable. --isolation-skip-input-files 1200 picks a different 400.\nOr pass --isolation-allow-long-run to grow all 14401."
         );
         assert_eq!(
             too_long_to_run(false, 3_000_000, false).unwrap(),
-            "3000000 seeds, which will take days.\nSample it rather than covering it: --isolation-max-seeds 5000 measures 5000 seeds and stops, which is enough to see what fraction is isolatable. --isolation-seed-offset 15000 picks a different 5000.\nOr pass --isolation-allow-long-run to measure all 3000000."
+            "3000000 seeds, which will take days.\nSample it rather than covering it: --isolation-max-input-files 5000 measures 5000 seeds and stops, which is enough to see what fraction is isolatable. --isolation-skip-input-files 15000 picks a different 5000.\nOr pass --isolation-allow-long-run to measure all 3000000."
         );
         assert_eq!(empty_seed_source(None, None, None), None);
         assert_eq!(
@@ -1350,7 +1350,7 @@ mod tests {
         );
         assert_eq!(
             empty_seed_source(Some("C"), Some("l"), None).unwrap(),
-            "C has no subclasses to start from. --isolation-seed-framework takes a class name, fully qualified."
+            "C has no subclasses to start from. --isolation-input-framework takes a class name, fully qualified."
         );
     }
 
@@ -1933,7 +1933,7 @@ mod tests {
             assert_eq!(
                 r.refused.as_deref(),
                 Some(
-                    "/nonexistent/list is not a file. --isolation-seed-list takes a file of repo-relative paths, one per line."
+                    "/nonexistent/list is not a file. --isolation-input-list takes a file of repo-relative paths, one per line."
                 )
             );
             let mut o = options(

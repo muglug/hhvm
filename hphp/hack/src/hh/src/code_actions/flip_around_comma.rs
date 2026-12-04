@@ -7,12 +7,15 @@
 //! `client/ide_service/code_actions_services/refactors/flip_around_comma.ml`.
 //! See `hh/PORTING.md`.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use oxidized::aast;
 use oxidized::aast_visitor::Node;
 use oxidized::aast_visitor;
 use oxidized::ast_defs;
+use parser_core_types::positioned_syntax::PositionedSyntax;
+use parser_core_types::syntax::SyntaxVariant;
 
 use super::code_action_types as cat;
 use super::code_actions_utils as cu;
@@ -107,7 +110,7 @@ fn pos_of_shape_field_name(n: &ast_defs::ShapeFieldName) -> Pos {
     match n {
         ast_defs::ShapeFieldName::SFlitStr(ps) => ps.0.clone(),
         ast_defs::ShapeFieldName::SFclassname(id) => id.0.clone(),
-        ast_defs::ShapeFieldName::SFclassConst(_, ps) => ps.0.clone(),
+        ast_defs::ShapeFieldName::SFclassConst(class, constant) => crate::pos::merge(&class.0, &constant.0),
     }
 }
 
@@ -118,7 +121,38 @@ fn pos_of_type_hint(h: &tast::TypeHint) -> Pos {
     }
 }
 
-fn find_in_positions_params(cursor: &Pos, params: &[tast::FunParam]) -> Option<candidate::T> {
+struct PositionedTree<'a> {
+    entry: &'a provider_context::Entry,
+    tree: OnceCell<(source_text::T, Arc<PositionedSyntax>)>,
+}
+
+impl PositionedTree<'_> {
+    fn pos_of_named_modifier(&self, pos: &Pos) -> Option<Pos> {
+        let (source, root) = self.tree.get_or_init(|| ast_provider::compute_cst(self.entry));
+        let parents = cu::parentage(root, crate::pos::start_offset(pos));
+        parents.into_iter().find_map(|node| {
+            let SyntaxVariant::ParameterDeclaration(param) = &node.syntax else {
+                return None;
+            };
+            let named = &param.parameter_named;
+            if matches!(named.syntax, SyntaxVariant::Missing) {
+                return None;
+            }
+            Some(source_text::relative_pos(
+                &self.entry.path,
+                source,
+                cu::start_offset(named),
+                cu::end_offset(named) + 1,
+            ))
+        })
+    }
+}
+
+fn find_in_positions_params(
+    cursor: &Pos,
+    params: &[tast::FunParam],
+    positioned_tree: &PositionedTree<'_>,
+) -> Option<candidate::T> {
     let is_easy_to_flip = |param: &tast::FunParam| {
         !crate::aast_utils::is_param_variadic(param)
             && param.readonly.is_none()
@@ -137,14 +171,19 @@ fn find_in_positions_params(cursor: &Pos, params: &[tast::FunParam]) -> Option<c
         let positions = params
             .iter()
             .map(|param| {
-                [
+                let named = if param.named.is_some() {
+                    positioned_tree.pos_of_named_modifier(&param.pos)?
+                } else {
+                    Pos::NONE
+                };
+                let spans = [
+                    named,
                     pos_of_expr_opt(crate::aast_utils::get_param_default(param)),
                     pos_of_type_hint(&param.type_hint),
-                ]
-                .iter()
-                .fold(param.pos.clone(), |acc, p| crate::pos::merge(&acc, p))
+                ];
+                Some(spans.iter().fold(param.pos.clone(), |acc, p| crate::pos::merge(&acc, p)))
             })
-            .collect();
+            .collect::<Option<Vec<_>>>()?;
         find_candidate(cursor, positions)
     } else {
         None
@@ -153,6 +192,7 @@ fn find_in_positions_params(cursor: &Pos, params: &[tast::FunParam]) -> Option<c
 
 struct Visitor<'c> {
     cursor: &'c Pos,
+    positioned_tree: PositionedTree<'c>,
     acc: Option<candidate::T>,
 }
 
@@ -180,7 +220,7 @@ impl<'a> aast_visitor::Visitor<'a> for Visitor<'_> {
         if crate::pos::contains(&meth.span, self.cursor) {
             let (res, r) = tast_visitor::reduce::result(self, |v| tast_visitor::reduce::on_method_(v, env, meth));
             res?;
-            let r = r.or_else(|| find_in_positions_params(self.cursor, &meth.params));
+            let r = r.or_else(|| find_in_positions_params(self.cursor, &meth.params, &self.positioned_tree));
             tast_visitor::reduce::add(self, r);
         }
         Ok(())
@@ -198,7 +238,7 @@ impl<'a> aast_visitor::Visitor<'a> for Visitor<'_> {
         if crate::pos::contains(&fun_.span, self.cursor) {
             let (res, r) = tast_visitor::reduce::result(self, |v| tast_visitor::reduce::on_fun_(v, env, fun_));
             res?;
-            let r = r.or_else(|| find_in_positions_params(self.cursor, &fun_.params));
+            let r = r.or_else(|| find_in_positions_params(self.cursor, &fun_.params, &self.positioned_tree));
             tast_visitor::reduce::add(self, r);
         }
         Ok(())
@@ -288,7 +328,14 @@ pub fn find<'a>(
         let source_text = ast_provider::compute_source_text(entry);
         let tast_provider::ComputeTast { tast, .. } = tast_provider::compute_tast_quarantined(ctx, entry);
         let path = entry.path.clone();
-        let mut v = Visitor { cursor: pos, acc: None };
+        let mut v = Visitor {
+            cursor: pos,
+            positioned_tree: PositionedTree {
+                entry,
+                tree: OnceCell::new(),
+            },
+            acc: None,
+        };
         let candidate = tast_visitor::reduce::go(&mut v, ctx, &tast.under_normal_assumptions);
         match candidate {
             None => vec![],

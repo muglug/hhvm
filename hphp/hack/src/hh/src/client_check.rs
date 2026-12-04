@@ -57,6 +57,7 @@ pub fn connect(
         from,
         autostart,
         force_dormant_start,
+        force_streaming_diagnostics: _,
         deadline,
         no_load,
         watchman_debug_logging,
@@ -318,160 +319,70 @@ fn isolation_status(result: &server_isolation_types::Result) -> exit_status::T {
     }
 }
 
-/// The line about clusters that stopped at the size cap. It says "It" of a lone
-/// cluster and "N of them" otherwise, and the verb agrees with the count.
-fn truncated_clusters_sentence(total_clusters: isize, total_truncated: isize) -> String {
-    format!(
-        "{} stopped at the size cap and {} not complete.\n",
-        if total_clusters == 1 {
-            "It".to_string()
-        } else {
-            format!("{} of them", total_truncated)
-        },
-        if total_truncated == 1 { "is" } else { "are" }
-    )
-}
-
-/// `output_isolation_result result ~output_json`
-fn output_isolation_result(result: &server_isolation_types::Result, output_json: bool) {
-    let _ = write_isolation_result(&mut std::io::stdout(), result, output_json);
-}
-
-/// [`output_isolation_result`] to `out`, so that the tests can read it.
+/// Write one JSON result. A nonempty generated clusters file and every
+/// caller-specified file are named in the result.
 fn write_isolation_result(
     out: &mut dyn std::io::Write,
     result: &server_isolation_types::Result,
-    output_json: bool,
+    clusters_file: Option<&str>,
 ) -> std::io::Result<()> {
-    use crate::utils::print_count;
     use crate::yojson::safe::T as J;
     use server_isolation_types::Movability;
-    if output_json {
-        let j = J::Assoc(vec![
-            (
-                "refused".to_string(),
-                match &result.refused {
-                    None => J::Null,
-                    Some(reason) => J::String(reason.clone()),
-                },
-            ),
-            (
-                "movability".to_string(),
-                match &result.movability {
-                    None => J::Null,
-                    Some(Movability::Movable) => J::String("movable".to_string()),
-                    Some(Movability::Blocked(_)) => J::String("blocked".to_string()),
-                },
-            ),
-            (
-                "blockers".to_string(),
-                match &result.movability {
-                    Some(Movability::Blocked(blockers)) => {
-                        J::List(blockers.iter().map(|b| J::String(b.file.clone())).collect())
-                    }
-                    _ => J::Null,
-                },
-            ),
-            (
-                "blocked_by".to_string(),
-                match &result.movability {
-                    Some(Movability::Blocked(blockers)) => J::List(
-                        blockers
-                            .iter()
-                            .map(crate::client_isolation_move::blocker_to_json)
-                            .collect(),
-                    ),
-                    _ => J::Null,
-                },
-            ),
-            (
-                "summary".to_string(),
-                J::Assoc(vec![
-                    ("grown".to_string(), J::Bool(result.grown)),
-                    ("total_seeds".to_string(), J::Int(result.total_seeds)),
-                    ("total_isolatable_files".to_string(), J::Int(result.total_isolatable_files)),
-                    ("total_clusters".to_string(), J::Int(result.total_clusters)),
-                    ("total_truncated".to_string(), J::Int(result.total_truncated)),
-                    ("total_refused".to_string(), J::Int(result.total_refused)),
-                    ("largest_cluster".to_string(), J::Int(result.largest_cluster)),
-                ]),
-            ),
-        ]);
-        write!(out, "{}\n", crate::yojson::safe::to_string(&j))
-    } else {
-        match (&result.refused, &result.movability) {
-            (Some(reason), _) => write!(out, "Did not run: {}\n", reason),
-            (None, Some(Movability::Movable)) => write!(
-                out,
-                "Movable: {}, nothing outside references in.\n",
-                print_count(result.total_isolatable_files, "file")
-            ),
-            (None, Some(Movability::Blocked(blockers))) => {
-                let files: Vec<String> = blockers.iter().map(|b| b.file.clone()).collect();
-                write!(
-                    out,
-                    "Blocked: referenced from {} outside.\n",
-                    print_count(files.len() as isize, "file")
-                )?;
-                crate::utils::fprint_capped_list(out, None, Some("; --json lists them all"), &files)
-            }
-            (None, None) => {
-                write!(out, "Started from {}.\n", print_count(result.total_seeds, "file"))?;
-                // Both modes report sets of files called clusters, and they mean different
-                // things, so the line a person reads has to say which.
-                if result.grown {
-                    write!(
-                        out,
-                        "Grew {} covering {}{}.\n",
-                        print_count(result.total_clusters, "cluster"),
-                        print_count(result.total_isolatable_files, "file"),
-                        // With one cluster the largest is that cluster, which the count
-                        // already says.
-                        if result.total_clusters > 1 {
-                            format!(" (largest: {})", result.largest_cluster)
-                        } else {
-                            String::new()
-                        }
-                    )?;
-                    // A truncated cluster stopped at the cap with more to take, so something
-                    // outside it still references in. Saying how many kept that from being
-                    // read as a count of finished packages. Read off the summary rather than
-                    // counted here, so that it survives a run that streamed its clusters to a
-                    // file and sent back none of them.
-                    if result.total_truncated > 0 {
-                        write!(
-                            out,
-                            "{}",
-                            truncated_clusters_sentence(result.total_clusters, result.total_truncated)
-                        )?
-                    }
-                } else {
-                    write!(
-                        out,
-                        "Found {} without growing, covering {}{}.\n",
-                        print_count(result.total_clusters, "isolatable cluster"),
-                        print_count(result.total_isolatable_files, "file"),
-                        if result.total_clusters > 1 {
-                            format!(
-                                " in all; the largest has {}",
-                                print_count(result.largest_cluster, "file")
-                            )
-                        } else {
-                            String::new()
-                        }
-                    )?
+    let j = J::Assoc(vec![
+        (
+            "refused".to_string(),
+            match &result.refused {
+                None => J::Null,
+                Some(reason) => J::String(reason.clone()),
+            },
+        ),
+        (
+            "movability".to_string(),
+            match &result.movability {
+                None => J::Null,
+                Some(Movability::Movable) => J::String("movable".to_string()),
+                Some(Movability::Blocked(_)) => J::String("blocked".to_string()),
+            },
+        ),
+        (
+            "blockers".to_string(),
+            match &result.movability {
+                Some(Movability::Blocked(blockers)) => {
+                    J::List(blockers.iter().map(|b| J::String(b.file.clone())).collect())
                 }
-                if result.total_refused > 0 {
-                    write!(
-                        out,
-                        "Not in any cluster: {} (for example, more files depend on one than --isolation-max-dependents allows, or it declares nothing).\n",
-                        print_count(result.total_refused, "starting file")
-                    )?
-                }
-                Ok(())
-            }
-        }
-    }
+                _ => J::Null,
+            },
+        ),
+        (
+            "blocked_by".to_string(),
+            match &result.movability {
+                Some(Movability::Blocked(blockers)) => J::List(
+                    blockers
+                        .iter()
+                        .map(crate::client_isolation_move::blocker_to_json)
+                        .collect(),
+                ),
+                _ => J::Null,
+            },
+        ),
+        (
+            "clusters_file".to_string(),
+            clusters_file.map_or(J::Null, |path| J::String(path.to_string())),
+        ),
+        (
+            "summary".to_string(),
+            J::Assoc(vec![
+                ("grown".to_string(), J::Bool(result.grown)),
+                ("total_seeds".to_string(), J::Int(result.total_seeds)),
+                ("total_isolatable_files".to_string(), J::Int(result.total_isolatable_files)),
+                ("total_clusters".to_string(), J::Int(result.total_clusters)),
+                ("total_truncated".to_string(), J::Int(result.total_truncated)),
+                ("total_refused".to_string(), J::Int(result.total_refused)),
+                ("largest_cluster".to_string(), J::Int(result.largest_cluster)),
+            ]),
+        ),
+    ]);
+    writeln!(out, "{}", crate::yojson::safe::to_string(&j))
 }
 
 /// `Client_result_printer.Int_printer.go res output_json`
@@ -560,7 +471,10 @@ fn find_my_tests_json_input_of_yojson(
             "max_class_parent_steps",
             "parent_max_fanout_files",
             "non_parent_max_fanout_files",
+            "filter_member_origins",
             "enclosing_class_all_methods",
+            "class_nameof",
+            "class_const_traversal",
             "cldp_member_selection",
         ],
     )?;
@@ -585,10 +499,16 @@ fn find_my_tests_json_input_of_yojson(
         max_class_parent_steps: int_opt(c.get("max_class_parent_steps"))?,
         parent_max_fanout_files: int_opt(c.get("parent_max_fanout_files"))?,
         non_parent_max_fanout_files: int_opt(c.get("non_parent_max_fanout_files"))?,
+        filter_member_origins: bool_(c.get("filter_member_origins"), true)?,
         enclosing_class_all_methods: bool_(c.get("enclosing_class_all_methods"), true)?,
+        class_nameof: bool_(c.get("class_nameof"), false)?,
+        class_const_traversal: bool_(c.get("class_const_traversal"), false)?,
         cldp_member_selection: bool_(c.get("cldp_member_selection"), false)?,
     };
-    let version = find_my_tests::version_of_yojson(top.get("version")?).ok()?;
+    let version = match top.get("version") {
+        Some(v) => find_my_tests::version_of_yojson(v).ok()?,
+        None => find_my_tests::Version::Staging,
+    };
     Some(find_my_tests::JsonInput { roots, config, version })
 }
 
@@ -762,7 +682,9 @@ pub fn main_internal(
             //
             // (`Sandcastle.is_sandcastle ()` is `false` in the OSS build.)
             let use_streaming =
-                local_config.consume_streaming_errors && !args.output_json && prechecked;
+                local_config.consume_streaming_errors && !args.output_json && prechecked
+                    && (args.force_streaming_diagnostics || !local_config.only_default_to_streaming_when_is_tty
+                        || std::io::IsTerminal::is_terminal(&std::io::stdout()));
             if use_streaming {
                 let mut connect_then_close = connect_then_close;
                 client_check_status::go_streaming(
@@ -808,7 +730,7 @@ pub fn main_internal(
             };
             let file_inputs = filenames.iter().map(file_input).collect::<Result<Vec<_>, _>>()?;
             let error_filter = error_filter(config, local_config, args);
-            let (((error_list, dropped_count), tasts), telemetry): (server_command_types::StatusSingleResult, _) =
+            let ((diagnostics, tasts), telemetry): (server_command_types::StatusSingleResult, _) =
                 rpc(
                     args,
                     server_command_types::T::StatusSingle {
@@ -832,8 +754,7 @@ pub fn main_internal(
                 }
             }
             let status = server_command_types::server_status::T {
-                error_list,
-                dropped_count,
+                diagnostics,
                 liveness: server_command_types::StatusLiveness::LiveStatus,
                 last_recheck_stats: None,
                 file_watcher_clock: None,
@@ -1584,48 +1505,41 @@ pub fn main_internal(
         }
         ClientMode::ModeIsolation(options) => {
             use server_isolation_types::ClustersDestination;
-            // Clusters are written by the server, never returned: there can be
-            // hundreds of thousands. With [--json] and no file of the caller's own,
-            // they go to a temporary one that is printed and removed here, so stdout
-            // costs no more memory than a file does.
-            let temp_file = match (&options.clusters_destination, args.output_json) {
-                (ClustersDestination::Dropped, true) => Some(filename_temp_file("hh_isolation", ".jsonl")?),
-                _ => None,
+            // The server writes clusters as it finds them. Keep an automatically
+            // created file only when it contains clusters, even if the RPC fails.
+            let (clusters_path, made_here) = match &options.clusters_destination {
+                ClustersDestination::ToFile(path) => (path.clone(), false),
+                ClustersDestination::Dropped => (filename_temp_file("hh_isolation", ".jsonl")?, true),
             };
-            let options = match &temp_file {
-                Some(path) => server_isolation_types::Options {
-                    clusters_destination: ClustersDestination::ToFile(path.clone()),
-                    ..options.clone()
+            let options = server_isolation_types::Options {
+                clusters_destination: ClustersDestination::ToFile(clusters_path.clone()),
+                ..options.clone()
+            };
+            let succeeded = std::cell::Cell::new(false);
+            let (result, telemetry): (server_isolation_types::Result, _) = crate::utils::try_finally(
+                || {
+                    let reply = rpc(args, server_command_types::T::FindIsolatableClusters(options));
+                    succeeded.set(reply.is_ok());
+                    reply
                 },
-                None => options.clone(),
-            };
-            // [Lwt.finalize] rather than wrapping only the printing: the file exists
-            // before the query is sent, so a query that raises must still clean it
-            // up.
-            let run = || -> Result<(exit_status::T, telemetry::T), Exn> {
-                let (result, telemetry): (server_isolation_types::Result, _) = rpc(
-                    args,
-                    server_command_types::T::FindIsolatableClusters(options.clone()),
-                )?;
-                // A line at a time. Reading the file into a list first would hold
-                // every cluster in memory, which is the cost this avoids.
-                if let Some(path) = &temp_file {
-                    print_lines_of_file(path)?;
-                }
-                output_isolation_result(&result, args.output_json);
-                match &options.clusters_destination {
-                    ClustersDestination::ToFile(path) if temp_file.is_none() && !args.output_json => {
-                        print!("Clusters written to {}.\n", path)
+                || {
+                    if made_here {
+                        if std::fs::metadata(&clusters_path).map_or(true, |m| m.len() == 0) {
+                            let _ = std::fs::remove_file(&clusters_path);
+                        }
+                        if !succeeded.get() && std::path::Path::new(&clusters_path).exists() {
+                            eprintln!("The run stopped; the clusters it had found are in {}", clusters_path);
+                        }
                     }
-                    _ => {}
-                }
-                Ok((isolation_status(&result), telemetry))
-            };
-            crate::utils::try_finally(run, || {
-                if let Some(path) = &temp_file {
-                    let _ = std::fs::remove_file(path);
-                }
-            })
+                },
+            )?;
+            let kept = !made_here || std::path::Path::new(&clusters_path).exists();
+            let _ = write_isolation_result(
+                &mut std::io::stdout(),
+                &result,
+                kept.then_some(clusters_path.as_str()),
+            );
+            Ok((isolation_status(&result), telemetry))
         }
         ClientMode::ModeValidateIsolation(list_file) => {
             // Read here rather than on the server: the list file is a path on the
@@ -1813,40 +1727,6 @@ fn filename_temp_file(prefix: &str, suffix: &str) -> Result<String, Exn> {
             crate::sys_utils::SysError::of_io_error(&temp_dir, &e).0
         ))),
     }
-}
-
-/// `In_channel.with_file path ~f:(fun ic -> In_channel.iter_lines ic
-/// ~f:print_endline)`: each line, without its `\n` (or `\r\n`), then a
-/// newline.
-fn print_lines_of_file(path: &str) -> Result<(), Exn> {
-    use std::io::BufRead;
-    use std::io::Write;
-    let file = std::fs::File::open(path).map_err(|e| {
-        sys_error(format!("Sys_error({:?})", crate::sys_utils::SysError::of_io_error(path, &e).0))
-    })?;
-    let mut reader = std::io::BufReader::new(file);
-    let stdout = std::io::stdout();
-    let mut stdout = stdout.lock();
-    let mut line = vec![];
-    loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => break,
-            Ok(_) => {
-                if line.last() == Some(&b'\n') {
-                    line.pop();
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                }
-                let _ = stdout.write_all(&line);
-                let _ = stdout.write_all(b"\n");
-            }
-            Err(e) => return Err(sys_error(format!("Sys_error({:?})", e.to_string()))),
-        }
-    }
-    let _ = stdout.flush();
-    Ok(())
 }
 
 /// `String.split_lines`: the lines of `s`, split at `\n` or `\r\n`, without a

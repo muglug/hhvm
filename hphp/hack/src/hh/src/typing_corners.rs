@@ -86,26 +86,25 @@ use crate::typing_shape_normalize;
 /// `Typing_shape_normalize.Row`
 use crate::typing_shape_normalize::row as srow;
 use crate::typing_shape_splat_key;
-use crate::typing_union;
 use crate::typing_utils;
 
 fn element_tys(elements: &[srow::element::T]) -> Vec<Ty> {
     elements.iter().map(srow::element::ty).collect()
 }
 
-/// The cases of `Typing_shape_normalize.Row.fold`, as owned data; the
+/// The cases of `Typing_shape_normalize.Row.fold`; the
 /// elements are given by their types (`element_tys elements`).
-enum RowView {
+enum RowView<'a> {
     Bottom,
-    Simple(ShapeTypeSimple),
+    Simple(&'a ShapeTypeSimple),
     Elements(Vec<Ty>),
 }
 
-fn row_view(row: &srow::T) -> RowView {
+fn row_view(row: &srow::T) -> RowView<'_> {
     srow::fold(
         row,
         || RowView::Bottom,
-        |shape| RowView::Simple(shape.clone()),
+        RowView::Simple,
         |elements| RowView::Elements(element_tys(&elements[..])),
     )
 }
@@ -461,26 +460,59 @@ pub mod field {
         typing_shape_normalize::merge_field_descs(left, right, env)
     }
 
-    /// Greatest lower bound of two fields.
+    fn has_shape_splat(ty: &Ty) -> bool {
+        use crate::type_visitor::LoclTypeVisitor;
+        use crate::type_visitor::locl_type_visitor_on_type;
+        struct Visitor;
+        impl LoclTypeVisitor<bool> for Visitor {
+            fn on_type(&mut self, found: bool, ty: &Ty) -> bool {
+                found
+                    || matches!(get_node(ty), Ty_::Tshape(ShapeType::ShapeSplat(_)))
+                    || locl_type_visitor_on_type(self, false, ty)
+            }
+        }
+        Visitor.on_type(false, ty)
+    }
+
+    /// Avoid reentering subtyping while projecting the fields of a recursive bound.
     pub fn meet(left: T, right: T, env: &mut Env) -> T {
-        let sft_ty = typing_intersection::intersect(
-            env,
-            get_reason(&left.ty).clone(),
-            left.ty.clone(),
-            right.ty.clone(),
-        );
+        let reason = get_reason(&left.ty).clone();
+        let ty = if has_shape_splat(&left.ty) || has_shape_splat(&right.ty) {
+            let mixed = make_type::mixed(reason.clone());
+            if typing_defs::is_nothing(&left.ty)
+                || splat_elem::compare(&left.ty, &right.ty).is_eq()
+                || typing_defs::equal_locl_ty(&right.ty, &mixed)
+            {
+                left.ty
+            } else if typing_defs::is_nothing(&right.ty)
+                || typing_defs::equal_locl_ty(&left.ty, &mixed)
+            {
+                right.ty
+            } else {
+                make_type::intersection(reason, vec![left.ty, right.ty])
+            }
+        } else {
+            typing_intersection::intersect(env, reason, left.ty, right.ty)
+        };
         ShapeFieldType {
             optional: left.optional && right.optional,
-            ty: sft_ty,
+            ty,
         }
     }
 
-    /// Least upper bound of two fields.
-    pub fn join(left: T, right: T, env: &mut Env) -> T {
-        let sft_ty = typing_union::union(env, None, None, left.ty.clone(), right.ty.clone());
+    pub fn join(left: T, right: T, _env: &mut Env) -> T {
+        let ty = if typing_defs::is_nothing(&left.ty) {
+            right.ty
+        } else if typing_defs::is_nothing(&right.ty)
+            || typing_defs::equal_locl_ty(&left.ty, &right.ty)
+        {
+            left.ty
+        } else {
+            make_type::union(get_reason(&left.ty).clone(), vec![left.ty, right.ty])
+        };
         ShapeFieldType {
             optional: left.optional || right.optional,
-            ty: sft_ty,
+            ty,
         }
     }
 
@@ -666,7 +698,7 @@ mod row {
                 fields: s_fields,
                 unknown_value: s_unknown_value,
                 ..
-            }) => Ok(proj_simple(&s_fields, &s_unknown_value, label)),
+            }) => Ok(proj_simple(s_fields, s_unknown_value, label)),
             RowView::Elements(ss_elems) => proj_splat(env, &ss_elems, label, assignment),
         }
     }
@@ -717,19 +749,19 @@ mod row {
 
     // -- Labels --------------------------------------------------------------
 
+    fn simple_label_set(shape: &ShapeTypeSimple) -> LabelSet {
+        let mut acc = stdlib_set::empty();
+        for k in shape.fields.keys() {
+            acc = stdlib_set::add(Label(k.clone()), &acc);
+        }
+        acc
+    }
+
     /// Inline labels a row contributes, looking through inline shape spreads.
     /// Opaque splat elements contribute none.
     fn label_set_shape(row: &ShapeType) -> LabelSet {
         match row {
-            ShapeType::ShapeSimple(ShapeTypeSimple {
-                fields: s_fields, ..
-            }) => {
-                let mut acc = stdlib_set::empty();
-                for k in s_fields.keys() {
-                    acc = stdlib_set::add(Label(k.clone()), &acc);
-                }
-                acc
-            }
+            ShapeType::ShapeSimple(shape) => simple_label_set(shape),
             ShapeType::ShapeSplat(ShapeTypeSplat { ss_elems }) => {
                 let mut acc = stdlib_set::empty();
                 for ty in ss_elems {
@@ -751,7 +783,7 @@ mod row {
     pub fn label_set(row: &srow::T) -> LabelSet {
         match row_view(row) {
             RowView::Bottom => stdlib_set::empty(),
-            RowView::Simple(shape) => label_set_shape(&ShapeType::ShapeSimple(shape)),
+            RowView::Simple(shape) => simple_label_set(shape),
             RowView::Elements(tys) => {
                 let mut labels = stdlib_set::empty();
                 for ty in tys.iter() {
@@ -803,74 +835,18 @@ mod bound_lookup {
         }
     }
 
-    pub fn combined_upper_bound(
-        cache: &mut cache::T,
-        env: &mut Env,
-        key: &splat_elem::T,
-        r: &Reason,
-    ) -> Ty {
-        env_memo::memoize(&mut cache.upper_bounds, env, key, |env| {
-            match get_node(key) {
-                Ty_::Tnewtype(name, targs, _) => {
-                    typing_utils::get_newtype_super(env, get_reason(key).clone(), name, targs)
-                }
-                Ty_::Tgeneric(name) => {
-                    let bounds = typing_env::get_upper_bounds(env, name);
-                    if typing_set::is_empty(&bounds) {
-                        make_type::mixed(r.clone())
-                    } else {
-                        typing_intersection::intersect_list(
-                            env,
-                            r.clone(),
-                            &typing_set::elements(&bounds),
-                        )
-                    }
-                }
-                _ => make_type::mixed(r.clone()),
-            }
-        })
-    }
-
-    pub fn combined_lower_bound(
-        cache: &mut cache::T,
-        env: &mut Env,
-        key: &splat_elem::T,
-        r: &Reason,
-    ) -> Ty {
-        env_memo::memoize(&mut cache.lower_bounds, env, key, |env| {
-            match get_node(key) {
-                Ty_::Tnewtype(name, targs, _) => {
-                    let lower = typing_utils::get_newtype_sub_opt(env, name, targs);
-                    lower.unwrap_or_else(|| make_type::nothing(r.clone()))
-                }
-                Ty_::Tgeneric(name) => {
-                    let bounds = typing_env::get_lower_bounds(env, name);
-                    if typing_set::is_empty(&bounds) {
-                        make_type::nothing(r.clone())
-                    } else {
-                        typing_union::union_list(
-                            env,
-                            None,
-                            r.clone(),
-                            &typing_set::elements(&bounds),
-                        )
-                    }
-                }
-                _ => make_type::nothing(r.clone()),
-            }
-        })
-    }
-
     pub fn upper_bounds(
         cache: &mut cache::T,
         env: &mut Env,
         key: &splat_elem::T,
-        r: &Reason,
+        _r: &Reason,
     ) -> Vec<Ty> {
         match get_node(key) {
             Ty_::Tgeneric(name) => typing_set::elements(&typing_env::get_upper_bounds(env, name)),
-            Ty_::Tnewtype(..) => {
-                let bound = combined_upper_bound(cache, env, key, r);
+            Ty_::Tnewtype(name, targs, _) => {
+                let bound = env_memo::memoize(&mut cache.upper_bounds, env, key, |env| {
+                    typing_utils::get_newtype_super(env, get_reason(key).clone(), name, targs)
+                });
                 vec![bound]
             }
             _ => vec![],
@@ -885,8 +861,11 @@ mod bound_lookup {
     ) -> Vec<Ty> {
         match get_node(key) {
             Ty_::Tgeneric(name) => typing_set::elements(&typing_env::get_lower_bounds(env, name)),
-            Ty_::Tnewtype(..) => {
-                let bound = combined_lower_bound(cache, env, key, r);
+            Ty_::Tnewtype(name, targs, _) => {
+                let bound = env_memo::memoize(&mut cache.lower_bounds, env, key, |env| {
+                    typing_utils::get_newtype_sub_opt(env, name, targs)
+                        .unwrap_or_else(|| make_type::nothing(r.clone()))
+                });
                 vec![bound]
             }
             _ => vec![],
@@ -1145,8 +1124,12 @@ mod field_bounds {
         assignment: &assignment::T,
         r: &Reason,
     ) -> upper::T {
-        let bound_ty = bound_lookup::combined_upper_bound(cache, env, name, r);
-        bound_shape_upper_of_ty(cache, env, bound_ty, assignment, r)
+        let bounds = bound_lookup::upper_bounds(cache, env, name, r);
+        let views = bounds
+            .into_iter()
+            .map(|ty| bound_shape_upper_of_ty(cache, env, ty, assignment, r))
+            .collect();
+        intersect_upper_views(views)
     }
 
     fn bound_shape_lower_of_ty(
@@ -1214,8 +1197,12 @@ mod field_bounds {
         assignment: &assignment::T,
         r: &Reason,
     ) -> lower::T {
-        let bound_ty = bound_lookup::combined_lower_bound(cache, env, name, r);
-        bound_shape_lower_of_ty(cache, env, bound_ty, assignment, r)
+        let bounds = bound_lookup::lower_bounds(cache, env, name, r);
+        let views = bounds
+            .into_iter()
+            .map(|ty| bound_shape_lower_of_ty(cache, env, ty, assignment, r))
+            .collect();
+        union_lower_views(views)
     }
 
     // -- Projecting one field interval -------------------------------------
@@ -2841,6 +2828,9 @@ mod search {
         label: Option<&TShapeField>,
         r: &Reason,
     ) -> Result<Computation<Vec<assignment::T>>, missing_assignment::T> {
+        if splat_elem::set::is_empty(roots) {
+            return Ok(Computation::Computed(vec![splat_elem::map::empty()]));
+        }
         let analysis = analysis::analyze(&mut cache.bounds, &mut cache.analysis, env, roots, r);
         match plan::of_analysis(&analysis) {
             Err(info) => Ok(Computation::UnsupportedCycle(info)),

@@ -32,29 +32,15 @@ use crate::diagnostics::FinalizedDiagnostic;
 use crate::stats;
 use crate::telemetry;
 
-/// [take_max_errors n errors] truncate [errors] so its length is
-/// at most [n].
-///
-/// Returns the truncated errors and the dropped error count.
-fn take_max_errors(
-    max_errors: Option<isize>,
-    error_list: Vec<FinalizedDiagnostic>,
-) -> (Vec<FinalizedDiagnostic>, isize) {
-    match max_errors {
-        Some(max_errors) => {
-            // `List.split_n error_list max_errors` (a count of 0 or less
-            // keeps nothing).
-            let mut error_list = error_list;
-            let n = std::cmp::max(0, max_errors) as usize;
-            let dropped_errors = if n < error_list.len() {
-                error_list.split_off(n)
-            } else {
-                vec![]
-            };
-            (error_list, dropped_errors.len() as isize)
-        }
-        None => (error_list, 0),
+fn take_max_diagnostics(
+    max_diagnostics: Option<isize>,
+    mut error_list: Vec<FinalizedDiagnostic>,
+) -> server_status::Diagnostics {
+    let (error_count, warning_count) = crate::diagnostics::count_errors_and_warnings(&error_list);
+    if let Some(limit) = max_diagnostics {
+        error_list.truncate(limit.max(0) as usize);
     }
+    server_status::Diagnostics { error_list, error_count, warning_count }
 }
 
 /// `single_ctx env path file_input` (reading a missing file raises
@@ -105,7 +91,7 @@ pub fn handle(
             error_filter,
         } => {
             log_check_response(&env);
-            let (error_list, dropped_count) = take_max_errors(
+            let diagnostics = take_max_diagnostics(
                 max_errors,
                 filter_diagnostics::filter(&error_filter, crate::diagnostics::sort_and_finalize(env.diagnostics.clone())),
             );
@@ -128,8 +114,7 @@ pub fn handle(
                 env,
                 CommandResult::Status(server_status::T {
                     liveness,
-                    error_list,
-                    dropped_count,
+                    diagnostics,
                     last_recheck_stats,
                     file_watcher_clock,
                 }),
@@ -179,7 +164,7 @@ pub fn handle(
                     ),
                 }
             };
-            let errors = take_max_errors(max_errors, crate::diagnostics::sort_and_finalize(errors));
+            let errors = take_max_diagnostics(max_errors, crate::diagnostics::sort_and_finalize(errors));
             // Unforced lazy values are closures which make serialization over RPC fail.
             // (Here the TASTs do not cross the socket: what the client prints
             // of them does, `typing_show::show_tasts`.)
@@ -324,7 +309,6 @@ pub fn handle(
                         so::Kind::Property(so::ReceiverClass::ClassName(c_name.clone()), member.clone()),
                         "",
                     ));
-                    l.extend(get_def_opt(so::Kind::XhpLiteralAttr(c_name.clone(), member.clone()), ""));
                     l.extend(get_def_opt(
                         so::Kind::ClassConst(so::ReceiverClass::ClassName(c_name.clone()), member.clone()),
                         "",

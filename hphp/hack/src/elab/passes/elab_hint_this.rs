@@ -6,7 +6,6 @@
 use nast::Class_;
 use nast::ClassHint;
 use nast::ClassReq;
-use nast::ClassVar;
 use nast::ClassishKind;
 use nast::Expr_;
 use nast::Hint;
@@ -29,7 +28,6 @@ use crate::prelude::*;
 pub struct ElabHintThisPass {
     /// `this` is forbidden as a hint in this context
     forbid_this: bool,
-    lsb: Option<bool>,
     in_interface: bool,
     in_req_extends: bool,
     in_extends: bool,
@@ -40,14 +38,12 @@ pub struct ElabHintThisPass {
 impl ElabHintThisPass {
     fn reset(&mut self) {
         self.forbid_this = false;
-        self.lsb = None;
     }
 }
 
 impl Pass for ElabHintThisPass {
     // We want to disallow `this` hints in:
     // - _class_ and _abstract class_ type parameters
-    // - non-late static bound class_var
     // - `extends` and `require extends` clauses _unless_ it appears as the
     //   top-level root of a type access
     fn on_ty_hint_top_down(&mut self, env: &Env, elem: &mut Hint) -> ControlFlow<()> {
@@ -136,23 +132,8 @@ impl Pass for ElabHintThisPass {
         Continue(())
     }
 
-    fn on_ty_class_var_top_down(&mut self, _: &Env, elem: &mut ClassVar) -> ControlFlow<()> {
-        self.lsb = if elem.is_static {
-            Some(
-                !elem
-                    .user_attributes
-                    .iter()
-                    .any(|ua| ua.name.name() == sn::user_attributes::LSB),
-            )
-        } else {
-            None
-        };
-        Continue(())
-    }
-
     fn on_fld_class_var_type__top_down(&mut self, _: &Env, _: &mut TypeHint) -> ControlFlow<()> {
-        self.forbid_this = self.lsb.unwrap_or(false);
-        self.lsb = None;
+        self.forbid_this = false;
         Continue(())
     }
 
@@ -196,6 +177,7 @@ mod tests {
 
     use oxidized::file_info::Mode;
     use nast::Id;
+    use nast::ClassVar;
     use nast::Pos;
     use nast::UserAttribute;
     use nast::UserAttributes;
@@ -520,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn test_non_lsb_static_class_var_invalid() {
+    fn test_non_lsb_static_class_var_deferred_to_typing() {
         let env = Env::default();
 
         let mut pass = ElabHintThisPass::default();
@@ -541,14 +523,6 @@ mod tests {
 
         elem.transform(&env, &mut pass);
 
-        let this_type_forbidden_err_opt = env.into_errors().pop();
-        assert!(match this_type_forbidden_err_opt {
-            Some(NamingPhaseError::Naming(NamingError::ThisTypeForbidden {
-                in_extends,
-                in_req_extends,
-                ..
-            })) => !in_extends && !in_req_extends,
-            _ => false,
-        });
+        assert!(env.into_errors().is_empty());
     }
 }

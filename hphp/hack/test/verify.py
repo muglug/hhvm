@@ -472,7 +472,7 @@ def filter_temp_hhi_path(text: str) -> str:
 
     """
     return re.sub(
-        r"/tmp/[^/]*/([a-zA-Z0-9_]+\.hhi)",
+        r"(?:/private)?/tmp/[^/]*/([a-zA-Z0-9_]+\.hhi)",
         "/tmp/hhi_dir/\\1",
         text,
     )

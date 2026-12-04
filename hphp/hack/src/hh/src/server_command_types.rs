@@ -102,11 +102,17 @@ pub enum StatusLiveness {
 pub mod server_status {
     use super::*;
 
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Diagnostics {
+        pub error_list: Vec<FinalizedDiagnostic>,
+        pub error_count: isize,
+        pub warning_count: isize,
+    }
+
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     pub struct T {
         pub liveness: StatusLiveness,
-        pub error_list: Vec<FinalizedDiagnostic>,
-        pub dropped_count: isize,
+        pub diagnostics: Diagnostics,
         pub last_recheck_stats: Option<telemetry::T>,
         pub file_watcher_clock: Option<server_notifier_types::Clock>,
     }
@@ -476,6 +482,7 @@ pub mod find_my_tests {
     }
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default = "default_config")]
     pub struct Config {
         pub max_distance: isize,
         pub max_test_files: Option<isize>,
@@ -500,8 +507,12 @@ pub mod find_my_tests {
         /// If a symbol is NOT obtained from parent walking and its fanout is larger than this number
         /// of files, we skip searching those files for references entirely.
         pub non_parent_max_fanout_files: Option<isize>,
+        /// Restrict descendant member references to matching declaration origins.
+        pub filter_member_origins: bool,
         /// Should we go from any method to the enclosing class, or just for root methods?
         pub enclosing_class_all_methods: bool,
+        pub class_nameof: bool,
+        pub class_const_traversal: bool,
         pub cldp_member_selection: bool,
     }
 
@@ -520,7 +531,10 @@ pub mod find_my_tests {
             max_class_parent_steps: None,
             parent_max_fanout_files: None,
             non_parent_max_fanout_files: None,
+            filter_member_origins: true,
             enclosing_class_all_methods: true,
+            class_nameof: false,
+            class_const_traversal: false,
             cldp_member_selection: false,
         }
     }
@@ -844,7 +858,7 @@ pub type Tasts = crate::relative_path::map::T<
 >;
 
 /// The result of `STATUS_SINGLE`.
-pub type StatusSingleResult = ((Vec<FinalizedDiagnostic>, isize), Option<ShownTasts>);
+pub type StatusSingleResult = (server_status::Diagnostics, Option<ShownTasts>);
 
 /// The `tasts` of `STATUS_SINGLE` as `hh_client --show-tast` prints them
 /// (`crate::typing_show::show_tasts`): the TASTs do not cross the socket

@@ -82,6 +82,8 @@ intern = { path = "../utils/intern" }
 hackfmt = { path = "../hackfmt/rust" }
 hh_hash = { path = "../utils/hh_hash" }
 hh_autoimport = { package = "hh_autoimport_rust", path = "../parser/cargo/hh_autoimport" }
+hhbc_string_utils = { path = "../hackc/utils/cargo/hhbc_string_utils" }
+ocaml_helper = { path = "../utils/ocaml_helper" }
 hh_config = { path = "../utils/hh_config/cargo" }
 hhi = { path = "../hhi/rust" }
 jwalk = "0.9.0"

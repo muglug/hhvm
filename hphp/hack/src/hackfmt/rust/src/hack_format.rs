@@ -1418,26 +1418,63 @@ impl<'e, 'a> Fmt<'e, 'a> {
             }
             SK::ForeachStatement => {
                 let x = sf::foreach_statement(node);
+                let collection = self.t(x.collection);
+                let key = self.t(x.key);
+                let pattern = match x.value.kind {
+                    SK::ShapeExpression => {
+                        let shape = sf::shape_expression(x.value);
+                        Some((shape.keyword, shape.left_paren))
+                    }
+                    SK::TupleExpression => {
+                        let tuple = sf::tuple_expression(x.value);
+                        Some((tuple.keyword, tuple.left_paren))
+                    }
+                    _ => None,
+                };
+                // Let a long pattern break inside its own parentheses when
+                // the rest of the foreach header cannot break independently.
+                let hug_pattern = pattern.is_some_and(|(keyword, left_paren)| {
+                    !collection.has_split()
+                        && !key.has_split()
+                        && ![
+                            self.t(x.left_paren),
+                            self.t(x.await_keyword),
+                            self.t(x.as_),
+                            self.t(x.arrow),
+                            self.t(keyword),
+                            transform_leading_trivia_s(left_paren.leading_trivia()),
+                            transform_trailing_trivia_s(x.value.trailing_trivia()),
+                            transform_leading_trivia_s(x.right_paren.leading_trivia()),
+                        ].iter().any(Doc::has_split)
+                });
+                let (kind, binder_split) = if hug_pattern {
+                    (RuleKind::Simple(Cost::High), Split)
+                } else {
+                    (PARENTAL, SplitWith(Cost::Base))
+                };
                 cat(vec![
                     self.t(x.keyword),
                     Space,
-                    self.delimited_nest(x.left_paren, x.right_paren, vec![
-                        self.t(x.collection),
-                        Space,
-                        self.t(x.await_keyword),
-                        Space,
-                        self.t(x.as_),
-                        Space,
-                        SplitWith(Cost::Base),
-                        Nest(vec![Span(vec![
-                            self.t(x.key),
+                    Span(vec![
+                        self.t(x.left_paren),
+                        rule(kind, self.nest(x.right_paren, vec![
+                            collection,
                             Space,
-                            self.t(x.arrow),
+                            self.t(x.await_keyword),
                             Space,
-                            SplitWith(Cost::Base),
-                            Nest(vec![self.t(x.value)]),
-                        ])]),
-                    ], true, false),
+                            self.t(x.as_),
+                            Space,
+                            binder_split.clone(),
+                            Nest(vec![Span(vec![
+                                key,
+                                Space,
+                                self.t(x.arrow),
+                                Space,
+                                binder_split,
+                                Nest(vec![self.t(x.value)]),
+                            ])]),
+                        ], false)),
+                    ]),
                     self.handle_possible_compound_statement(x.body, true, false),
                     Newline,
                 ])
@@ -1711,7 +1748,7 @@ impl<'e, 'a> Fmt<'e, 'a> {
                 let x = sf::binary_expression(node);
                 self.transform_binary_expression(false, x.left_operand, x.operator, x.right_operand)
             }
-            SK::IsExpression | SK::AsExpression | SK::NullableAsExpression | SK::UpcastExpression => {
+            SK::IsExpression | SK::AsExpression | SK::NullableAsExpression => {
                 // All four have (left_operand, operator, right_operand).
                 let c = &node.children;
                 let (left, kw, right) = (&*c[0], &*c[1], &*c[2]);

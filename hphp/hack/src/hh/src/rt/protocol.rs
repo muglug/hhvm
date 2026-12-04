@@ -874,32 +874,6 @@ pub mod wire {
         }
     }
 
-    /// The result of `STATUS_SINGLE`: the TASTs (behind the feature `port`,
-    /// with no `serde`) cannot cross the socket yet; the diagnostics can.
-    pub mod status_single_result {
-        use super::*;
-        use crate::diagnostics::FinalizedDiagnostic;
-
-        pub fn serialize<S: Serializer, X>(
-            ((errors, dropped_count), tasts): &((Vec<FinalizedDiagnostic>, isize), Option<X>),
-            s: S,
-        ) -> Result<S::Ok, S::Error> {
-            match tasts {
-                None => (errors, dropped_count).serialize(s),
-                Some(_) => todo!(
-                    "STATUS_SINGLE's TASTs over the socket: Tast.program Tast_with_dynamic.t (behind the feature port) has no serde"
-                ),
-            }
-        }
-
-        pub fn deserialize<'de, D: Deserializer<'de>, X>(
-            d: D,
-        ) -> Result<((Vec<FinalizedDiagnostic>, isize), Option<X>), D::Error> {
-            let (errors, dropped_count) = <(Vec<FinalizedDiagnostic>, isize)>::deserialize(d)?;
-            Ok(((errors, dropped_count), None))
-        }
-    }
-
     use crate::relative_path;
 }
 
@@ -1050,8 +1024,7 @@ mod tests {
         );
         let status = server_status::T {
             liveness: StatusLiveness::LiveStatus,
-            error_list: vec![diag],
-            dropped_count: 2,
+            diagnostics: server_status::Diagnostics { error_list: vec![diag], error_count: 2, warning_count: 1 },
             last_recheck_stats: Some(crate::telemetry::int_(
                 "n",
                 3,
@@ -1109,9 +1082,9 @@ mod tests {
             CommandResult::PackageLint(s) => assert_eq!(s, set),
             _ => panic!("expected PACKAGE_LINT"),
         }
-        let r = CommandResult::StatusSingle(((vec![], 0), None));
+        let r = CommandResult::StatusSingle((Default::default(), None));
         match wire::decode::<CommandResult>(&wire::encode(&r)).unwrap() {
-            CommandResult::StatusSingle(((errors, 0), None)) => assert!(errors.is_empty()),
+            CommandResult::StatusSingle((diagnostics, None)) => assert_eq!(diagnostics, Default::default()),
             _ => panic!("expected STATUS_SINGLE"),
         }
         assert!(wire::decode::<Command>(b"garbage").is_err());

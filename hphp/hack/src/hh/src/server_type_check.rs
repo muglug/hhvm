@@ -142,7 +142,7 @@ fn add_old_decls(
     let add_old_names = |filename: &relative_path::T, new_names: &file_info::Names| {
         let old_names =
             // TODO(T298623016): Populate old hashes independently of remote fetching.
-            if provider_context::get_tcopt(ctx).tco_remote_old_decl_fetching_include_non_class {
+            if crate::typechecker_options::must_populate_old_decl_hashes(provider_context::get_tcopt(ctx)) {
                 match old_names_per_file.get(filename) {
                     None => file_info::old_names::empty(),
                     Some(old_names) => old_names.clone(),
@@ -268,7 +268,7 @@ fn do_naming(
 
     let old_names_per_file =
         // TODO(T298623016): Populate old hashes independently of remote fetching.
-        if provider_context::get_tcopt(ctx).tco_remote_old_decl_fetching_include_non_class {
+        if crate::typechecker_options::must_populate_old_decl_hashes(provider_context::get_tcopt(ctx)) {
             server_incremental::get_old_names_batch(ctx, &env.naming_table, defs_per_file_parsed)
         } else {
             RPMap::new()

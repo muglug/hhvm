@@ -17,6 +17,7 @@ fn args(mode: ClientMode) -> client_env::ClientCheckEnv {
         custom_telemetry_data: vec![],
         error_format: None,
         force_dormant_start: false,
+        force_streaming_diagnostics: false,
         from: "test".to_string(),
         show_spinner: false,
         ignore_hh_version: false,
@@ -109,80 +110,15 @@ fn isolation_result() -> server_isolation_types::Result {
     }
 }
 
-fn isolation_text(result: &server_isolation_types::Result, output_json: bool) -> String {
+fn isolation_text(result: &server_isolation_types::Result, clusters_file: Option<&str>) -> String {
     let mut out = vec![];
-    write_isolation_result(&mut out, result, output_json).unwrap();
+    write_isolation_result(&mut out, result, clusters_file).unwrap();
     String::from_utf8(out).unwrap()
 }
 
 #[test]
-fn truncated_clusters_sentences() {
-    assert_eq!(
-        truncated_clusters_sentence(1, 1),
-        "It stopped at the size cap and is not complete.\n"
-    );
-    assert_eq!(
-        truncated_clusters_sentence(5, 1),
-        "1 of them stopped at the size cap and is not complete.\n"
-    );
-    assert_eq!(
-        truncated_clusters_sentence(5, 3),
-        "3 of them stopped at the size cap and are not complete.\n"
-    );
-}
-
-#[test]
-fn isolation_results_as_text() {
+fn isolation_result_names_the_clusters_file() {
     use server_isolation_types::Movability;
-    let r = isolation_result();
-    assert_eq!(
-        isolation_text(&r, false),
-        "Started from 1 file.\nFound 1 isolatable cluster without growing, covering 1 file.\n"
-    );
-    let r = server_isolation_types::Result {
-        total_seeds: 7,
-        total_isolatable_files: 9,
-        total_clusters: 3,
-        largest_cluster: 4,
-        total_refused: 2,
-        ..isolation_result()
-    };
-    assert_eq!(
-        isolation_text(&r, false),
-        "Started from 7 files.\n\
-         Found 3 isolatable clusters without growing, covering 9 files in all; the largest has 4 files.\n\
-         Not in any cluster: 2 starting files (for example, more files depend on one than --isolation-max-dependents allows, or it declares nothing).\n"
-    );
-    let r = server_isolation_types::Result {
-        grown: true,
-        total_seeds: 7,
-        total_isolatable_files: 9,
-        total_clusters: 3,
-        total_truncated: 2,
-        largest_cluster: 4,
-        ..isolation_result()
-    };
-    assert_eq!(
-        isolation_text(&r, false),
-        "Started from 7 files.\nGrew 3 clusters covering 9 files (largest: 4).\n\
-         2 of them stopped at the size cap and are not complete.\n"
-    );
-    let r = server_isolation_types::Result {
-        grown: true,
-        total_truncated: 1,
-        ..isolation_result()
-    };
-    assert_eq!(
-        isolation_text(&r, false),
-        "Started from 1 file.\nGrew 1 cluster covering 1 file.\n\
-         It stopped at the size cap and is not complete.\n"
-    );
-    let r = server_isolation_types::Result {
-        movability: Some(Movability::Movable),
-        total_isolatable_files: 2,
-        ..isolation_result()
-    };
-    assert_eq!(isolation_text(&r, false), "Movable: 2 files, nothing outside references in.\n");
     let r = server_isolation_types::Result {
         movability: Some(Movability::Blocked(vec![
             server_isolation_types::Blocker {
@@ -197,20 +133,18 @@ fn isolation_results_as_text() {
         ..isolation_result()
     };
     assert_eq!(
-        isolation_text(&r, false),
-        "Blocked: referenced from 2 files outside.\n  a.php\n  b.php\n"
+        isolation_text(&r, None),
+        "{\"refused\":null,\"movability\":\"blocked\",\"blockers\":[\"a.php\",\"b.php\"],\"blocked_by\":[{\"file\":\"a.php\",\"references\":[\"x.php\"]},{\"file\":\"b.php\",\"references\":[\"x.php\",\"y.php\"]}],\"clusters_file\":null,\"summary\":{\"grown\":false,\"total_seeds\":1,\"total_isolatable_files\":1,\"total_clusters\":1,\"total_truncated\":0,\"total_refused\":0,\"largest_cluster\":1}}\n"
     );
-    assert_eq!(
-        isolation_text(&r, true),
-        "{\"refused\":null,\"movability\":\"blocked\",\"blockers\":[\"a.php\",\"b.php\"],\"blocked_by\":[{\"file\":\"a.php\",\"references\":[\"x.php\"]},{\"file\":\"b.php\",\"references\":[\"x.php\",\"y.php\"]}],\"summary\":{\"grown\":false,\"total_seeds\":1,\"total_isolatable_files\":1,\"total_clusters\":1,\"total_truncated\":0,\"total_refused\":0,\"largest_cluster\":1}}\n"
-    );
-    let r = server_isolation_types::Result {
+    let summary = isolation_text(&isolation_result(), Some("clusters.jsonl"));
+    let parsed: serde_json::Value = serde_json::from_str(&summary).unwrap();
+    assert_eq!(parsed["clusters_file"], "clusters.jsonl");
+    assert_eq!(parsed["summary"]["total_clusters"], 1);
+    let refused = server_isolation_types::Result {
         refused: Some("too many".to_string()),
-        movability: Some(Movability::Movable),
         ..isolation_result()
     };
-    assert_eq!(isolation_text(&r, false), "Did not run: too many\n");
-    assert!(matches!(isolation_status(&r), exit_status::T::InputError));
+    assert!(matches!(isolation_status(&refused), exit_status::T::InputError));
     assert!(matches!(isolation_status(&isolation_result()), exit_status::T::NoError));
 }
 

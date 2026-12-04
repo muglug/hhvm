@@ -916,6 +916,49 @@ pub fn contains_generic_decl(ty: &DeclTy) -> Option<PosOrDecl> {
     }
 }
 
+/// Locate the first forbidden occurrence of `this` in a static property's declared type.
+pub fn find_this_decl(
+    ty: &DeclTy,
+    in_type_access_roots: bool,
+    in_shape_fields: bool,
+    in_returns: bool,
+) -> Option<PosOrDecl> {
+    struct Finder {
+        in_type_access_roots: bool,
+        in_shape_fields: bool,
+        in_returns: bool,
+    }
+    impl DeclTypeVisitor<Option<PosOrDecl>> for Finder {
+        fn on_type(&mut self, found: Option<PosOrDecl>, ty: &DeclTy) -> Option<PosOrDecl> {
+            if found.is_some() {
+                return found;
+            }
+            match ty.node_ref() {
+                d::Ty_::Tthis => Some(PosOrDecl::from(ty.pos().clone())),
+                d::Ty_::Taccess(_) if !self.in_type_access_roots => None,
+                d::Ty_::Tshape(shape) if !self.in_shape_fields => match &**shape {
+                    d::ShapeType::Simple(d::ShapeTypeSimple(unknown, _)) => {
+                        self.on_type(None, unknown)
+                    }
+                    d::ShapeType::Splat(_) => decl_type_visitor_on_type(self, None, ty),
+                },
+                d::Ty_::Tfun(ft) if !self.in_returns => {
+                    let mut ft = (**ft).clone();
+                    ft.ret = DeclTy::new(ft.ret.reason().clone(), d::Ty_::Tmixed);
+                    self.on_tfun(None, ty.reason(), &ft)
+                }
+                _ => decl_type_visitor_on_type(self, None, ty),
+            }
+        }
+    }
+    Finder {
+        in_type_access_roots,
+        in_shape_fields,
+        in_returns,
+    }
+    .on_type(None, ty)
+}
+
 /// [wrap_union_inter_ty_in_var env r ty] wraps [ty] in a type variable
 /// if [ty] is a union, intersection or option containing an unsolved type variable.
 /// Wrapping in a type variable means a new type variable is created and mapped to [ty].

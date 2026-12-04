@@ -142,6 +142,7 @@ pub fn default() -> T {
         fetch_remote_old_decls: true,
         only_fetch_remote_old_decl_during_init: true,
         remote_old_decl_fetching_include_non_class: false,
+        populate_old_decl_hashes: false,
         disable_rust_provider_shallow_decl_invalidation: false,
         enable_annotation_agnostic_decl_diffing: false,
         skip_hierarchy_checks: false,
@@ -153,7 +154,9 @@ pub fn default() -> T {
         prefetch_decls_threshold: 0,
         produce_streaming_errors: true,
         consume_streaming_errors: false,
+        only_default_to_streaming_when_is_tty: false,
         use_agent_error_format: AgentErrorFormatConfig::AgentErrorFormatUnconfigured,
+        inject_agent_help: false,
         rust_provider_backend: true,
         set_global_provider_backend_in_workers: true,
         isolation_allow_decl_repackaging: false,
@@ -187,6 +190,7 @@ pub fn default() -> T {
         ide_file_watcher_max_changed_files: 1000,
         ide_load_naming_table_on_disk: true,
         ide_naming_table_update_threshold: 1000,
+        lwt_libev_engine: false,
         dump_tast_hashes: false,
         dump_tasts: vec![],
         hack_warnings: true,
@@ -796,6 +800,12 @@ fn load_(
         current_version,
         &config,
     );
+    let populate_old_decl_hashes = bool_if_min_version(
+        config_keys::hhconf::POPULATE_OLD_DECL_HASHES,
+        default.populate_old_decl_hashes,
+        current_version,
+        &config,
+    );
     let disable_rust_provider_shallow_decl_invalidation = bool_if_min_version(
         config_keys::hhconf::DISABLE_RUST_PROVIDER_SHALLOW_DECL_INVALIDATION,
         default.disable_rust_provider_shallow_decl_invalidation,
@@ -848,12 +858,22 @@ fn load_(
         default.consume_streaming_errors,
         &config,
     );
+    let only_default_to_streaming_when_is_tty = bool_(
+        config_keys::hhconf::ONLY_DEFAULT_TO_STREAMING_WHEN_IS_TTY,
+        default.only_default_to_streaming_when_is_tty,
+        &config,
+    );
     let use_agent_error_format =
         match bool_opt(config_keys::hhconf::USE_AGENT_ERROR_FORMAT, &config) {
             None => AgentErrorFormatConfig::AgentErrorFormatUnconfigured,
             Some(false) => AgentErrorFormatConfig::AgentErrorFormatDisabled,
             Some(true) => AgentErrorFormatConfig::AgentErrorFormatEnabled,
         };
+    let inject_agent_help = bool_(
+        config_keys::hhconf::INJECT_AGENT_HELP,
+        default.inject_agent_help,
+        &config,
+    );
     let watchman = watchman::load(current_version, &default.watchman, &config);
     let edenfs_file_watcher =
         edenfs_file_watcher::load(current_version, &default.edenfs_file_watcher, &config);
@@ -1128,6 +1148,12 @@ fn load_(
         default.ide_naming_table_update_threshold,
         &config,
     );
+    let lwt_libev_engine = bool_if_min_version(
+        config_keys::hhconf::LWT_LIBEV_ENGINE,
+        default.lwt_libev_engine,
+        current_version,
+        &config,
+    );
     let dump_tast_hashes = bool_(
         config_keys::hhconfig::DUMP_TAST_HASHES,
         default.dump_tast_hashes,
@@ -1143,11 +1169,6 @@ fn load_(
     let hack_warnings = bool_(
         config_keys::hhconfig::HACK_WARNINGS,
         default.hack_warnings,
-        &config,
-    );
-    let zstd_decompress_by_file = bool_(
-        config_keys::hhconf::ZSTD_DECOMPRESS_BY_FILE,
-        default_saved_state_loading.zstd_decompress_by_file,
         &config,
     );
     let saved_state_cache_limit = int_(
@@ -1252,7 +1273,6 @@ fn load_(
                 database_shard_name,
                 saved_state_max_expected_age_days,
                 use_manifold_cython_client,
-                zstd_decompress_by_file,
                 use_compressed_dep_graph,
                 saved_state_cache_limit,
             },
@@ -1312,6 +1332,7 @@ fn load_(
         fetch_remote_old_decls,
         only_fetch_remote_old_decl_during_init,
         remote_old_decl_fetching_include_non_class,
+        populate_old_decl_hashes,
         disable_rust_provider_shallow_decl_invalidation,
         enable_annotation_agnostic_decl_diffing,
         skip_hierarchy_checks,
@@ -1323,7 +1344,9 @@ fn load_(
         prefetch_decls_threshold,
         produce_streaming_errors,
         consume_streaming_errors,
+        only_default_to_streaming_when_is_tty,
         use_agent_error_format,
+        inject_agent_help,
         rust_provider_backend,
         set_global_provider_backend_in_workers,
         isolation_allow_decl_repackaging,
@@ -1365,6 +1388,7 @@ fn load_(
         ide_file_watcher_max_changed_files,
         ide_load_naming_table_on_disk,
         ide_naming_table_update_threshold,
+        lwt_libev_engine,
         dump_tast_hashes,
         dump_tasts,
         hack_warnings,
@@ -1471,6 +1495,7 @@ pub fn to_rollout_flags(options: &T) -> RolloutFlags {
         only_fetch_remote_old_decl_during_init: options.only_fetch_remote_old_decl_during_init,
         remote_old_decl_fetching_include_non_class: options
             .remote_old_decl_fetching_include_non_class,
+        populate_old_decl_hashes: options.populate_old_decl_hashes,
         disable_rust_provider_shallow_decl_invalidation: options
             .disable_rust_provider_shallow_decl_invalidation,
         enable_annotation_agnostic_decl_diffing: options.enable_annotation_agnostic_decl_diffing,
@@ -1486,14 +1511,15 @@ pub fn to_rollout_flags(options: &T) -> RolloutFlags {
         enable_fanout_aware_distc: options.enable_fanout_aware_distc,
         use_compressed_dep_graph: options.use_compressed_dep_graph,
         consume_streaming_errors: options.consume_streaming_errors,
+        inject_agent_help: options.inject_agent_help,
         status_single_use_cached_diagnostics: options.status_single_use_cached_diagnostics,
         hh_distc_fanout_threshold: options.hh_distc_fanout_threshold,
         hh_distc_fanout_full_init_threshold: options.hh_distc_fanout_full_init_threshold,
         ide_file_watcher_enabled: options.ide_file_watcher_enabled,
         ide_load_naming_table_on_disk: options.ide_load_naming_table_on_disk,
         ide_naming_table_update_threshold: options.ide_naming_table_update_threshold,
+        lwt_libev_engine: options.lwt_libev_engine,
         saved_state_rollouts: options.saved_state.rollouts.clone(),
-        zstd_decompress_by_file: options.saved_state.loading.zstd_decompress_by_file,
         warnings_default_all: options.warnings_default_all,
         watchman_enabled: options.watchman.enabled,
         edenfs_file_watcher_enabled: options.edenfs_file_watcher.enabled,
@@ -1726,7 +1752,6 @@ mod tests {
                 database_shard_name: None,
                 saved_state_max_expected_age_days: 7,
                 use_manifold_cython_client: true,
-                zstd_decompress_by_file: false,
                 use_compressed_dep_graph: false,
                 saved_state_cache_limit: 5,
             }

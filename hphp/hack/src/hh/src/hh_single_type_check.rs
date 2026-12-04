@@ -227,23 +227,11 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         // These are set specifically for single type check
         use_legacy_experimental_feature_config: false,
         allow_unstable_features: true,
-        // The remainder are set by the command line options
-        disable_xhp_element_mangling: flags.disable_xhp_element_mangling,
-        enable_xhp_class_modifier: flags.enable_xhp_class_modifier,
-        interpret_soft_types_as_like_types: flags.interpret_soft_types_as_like_types,
-        keep_user_attributes: flags.keep_user_attributes,
         auto_namespace_map: flags
             .auto_namespace_map
             .clone()
             .unwrap_or_else(|| default.po.auto_namespace_map.clone()),
-        deregister_php_stdlib: flags
-            .deregister_attributes
-            .unwrap_or(default.po.deregister_php_stdlib),
         everything_sdt: true,
-        allowed_decl_fixme_codes: flags.allowed_decl_fixme_codes.clone().unwrap_or_default(),
-        disallow_non_annotated_memoize: flags.disallow_non_annotated_memoize,
-        treat_non_annotated_memoize_as_kbic: flags.treat_non_annotated_memoize_as_kbic,
-        // These don't have command-line flags: their defaults.
         ..default.po.clone()
     };
     // `Global_options.set ~po ... Global_options.default` (on the default,
@@ -254,21 +242,12 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         tco_log_inference_constraints: flags
             .log_inference_constraints
             .unwrap_or(default.tco_log_inference_constraints),
-        tco_timeout: flags.timeout.unwrap_or(default.tco_timeout),
         allowed_fixme_codes_strict: flags.allowed_fixme_codes_strict.clone().unwrap_or_default(),
         tco_skip_hierarchy_checks: flags.skip_hierarchy_checks,
         tco_skip_tast_checks: flags.skip_tast_checks,
         tco_strict_contexts: flags.strict_contexts,
         tco_like_casts: false,
-        log_levels: flags.log_levels.clone(),
-        glean_reponame: flags.glean_reponame.clone(),
-        tco_skip_check_under_dynamic: flags.skip_check_under_dynamic,
         tco_global_access_check_enabled: flags.enable_global_access_check,
-        tco_meth_caller_only_public_visibility: flags.meth_caller_only_public_visibility,
-        tco_explicit_consistent_constructors: flags.explicit_consistent_constructors,
-        tco_require_types_class_consts: flags.require_types_class_consts,
-        tco_type_printer_fuel: flags.type_printer_fuel,
-        tco_profile_top_level_definitions: flags.profile_top_level_definitions,
         tco_allow_all_files_for_module_declarations: flags.allow_all_files_for_module_declarations,
         tco_loop_iteration_upper_bound: flags.loop_iteration_upper_bound,
         ..default
@@ -280,11 +259,6 @@ pub fn make_tcopt(flags: &Flags) -> Result<Options, crate::yojson::JsonError> {
         tcopt
             .tco_legacy_experimental_features
             .insert(crate::typechecker_options::EXPERIMENTAL_SUPPORTDYNAMIC_TYPE_HINT.to_string());
-    }
-    if flags.consider_type_const_enforceable {
-        tcopt.tco_legacy_experimental_features.insert(
-            crate::typechecker_options::EXPERIMENTAL_CONSIDER_TYPE_CONST_ENFORCEABLE.to_string(),
-        );
     }
     tcopt.tco_custom_error_config = flags
         .custom_error_config_path
@@ -681,25 +655,20 @@ mod tests {
     #[test]
     fn config_wins_over_flags() {
         let t = tcopt(Flags {
-            keep_user_attributes: true,
-            enable_global_access_check: true,
-            meth_caller_only_public_visibility: false,
+            allowed_fixme_codes_strict: Some([1234].into_iter().collect()),
             ..with_config(&[
-                "keep_user_attributes=false",
+                "allowed_fixme_codes_strict=4321",
                 "meth_caller_only_public_visibility=false",
                 "meth_caller_only_public_visibility=true",
             ])
         });
-        assert!(!t.po.keep_user_attributes);
         assert!(t.tco_meth_caller_only_public_visibility);
-        assert!(t.tco_global_access_check_enabled);
+        assert_eq!(t.allowed_fixme_codes_strict, [4321].into_iter().collect());
         // What a key does not set stays as the flag set it.
         let t = tcopt(Flags {
-            keep_user_attributes: true,
             strict_contexts: false,
             ..Flags::default()
         });
-        assert!(t.po.keep_user_attributes);
         assert!(!t.tco_strict_contexts);
     }
 
@@ -709,11 +678,9 @@ mod tests {
     fn experimental_features_after_the_config() {
         let t = tcopt(Flags {
             enable_supportdyn_hint: true,
-            consider_type_const_enforceable: true,
-            ..with_config(&["enable_experimental_tc_features=upcast_expression"])
+            ..with_config(&["enable_experimental_tc_features=experimental_consider_type_const_enforceable"])
         });
         let features = &t.tco_legacy_experimental_features;
-        assert!(features.contains("upcast_expression"));
         assert!(features.contains(crate::typechecker_options::EXPERIMENTAL_SUPPORTDYNAMIC_TYPE_HINT));
         assert!(features.contains(
             crate::typechecker_options::EXPERIMENTAL_CONSIDER_TYPE_CONST_ENFORCEABLE

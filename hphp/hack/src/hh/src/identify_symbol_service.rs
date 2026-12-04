@@ -351,8 +351,10 @@ fn process_arg_names<'e>(recv: Option<Receiver>, args: impl Iterator<Item = &'e 
 /// Add parameter names for all arguments at a call site. This enables
 /// us to show hover information on arguments.
 ///
-///     greet_user("John Doe");
-///              //^ Hover shows: Parameter: $name
+/// ```hack
+/// greet_user("John Doe");
+///          //^ Hover shows: Parameter: $name
+/// ```
 fn process_callee_arg_names(
     enclosing_class: Option<&aast::Sid>,
     recv: &tast::Expr,
@@ -366,8 +368,10 @@ fn process_callee_arg_names(
 /// Add parameter names for all arguments at an instantiation
 /// site. This enables us to show hover information on arguments.
 ///
-///     new User("John Doe");
-///            //^ Hover shows: Parameter: $name
+/// ```hack
+/// new User("John Doe");
+///        //^ Hover shows: Parameter: $name
+/// ```
 fn process_constructor_arg_names(
     enclosing_class: Option<&aast::Sid>,
     parent_class_hint: Option<&aast::Hint>,

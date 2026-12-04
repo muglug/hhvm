@@ -65,7 +65,7 @@ use crate::typing_subtype;
 /// (1) tsuper1 <: tsub1, ..., tsupern <: tsubn (under constraints
 ///     T1 csuper1, ..., Tn csupern and wsuper).
 ///
-///     This is contravariant subtyping on parameter types.
+/// This is contravariant subtyping on parameter types.
 ///
 /// (2) tsub <: tsuper (under constraints T1 csuper1, ..., Tn csupern and wsuper)
 ///     This is covariant subtyping on result type. For constraints consider

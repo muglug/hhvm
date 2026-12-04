@@ -481,7 +481,22 @@ pub fn parse_without_command(
     usage: &str,
     command: &str,
 ) -> Result<Vec<String>, Raised> {
-    let args: RefCell<Vec<String>> = RefCell::new(vec![]);
+    let mut args = vec![];
+    parse_options(options, usage, &mut |arg| {
+        args.push(arg);
+        Ok(())
+    })?;
+    if args.first().is_some_and(|arg| arg.eq_ignore_ascii_case(command)) {
+        args.remove(0);
+    }
+    Ok(args)
+}
+
+fn parse_options(
+    options: Vec<Entry<'_>>,
+    usage: &str,
+    on_anon_arg: &mut dyn FnMut(String) -> Res,
+) -> Result<(), Raised> {
     let argv = ocaml_sys::argv();
     let mut speclist = ocaml_arg::align(options, None);
     let current = Cell::new(0);
@@ -490,10 +505,7 @@ pub fn parse_without_command(
             Some(&current),
             &argv,
             &mut speclist,
-            &mut |x| {
-                args.borrow_mut().push(x);
-                Ok(())
-            },
+            on_anon_arg,
             usage,
         )
     }));
@@ -515,13 +527,7 @@ pub fn parse_without_command(
         Ok(Err(Exn::Raise(exit_with))) => return Err(Raised::ExitWith(exit_with)),
         Err(payload) => die::internal_exception(exception::wrap(payload)),
     }
-    let args = args.into_inner();
-    match args.as_slice() {
-        [x, rest @ ..] if x.to_ascii_lowercase() == command.to_ascii_lowercase() => {
-            Ok(rest.to_vec())
-        }
-        _ => Ok(args),
-    }
+    Ok(())
 }
 
 pub fn interpret_root(paths: &[String]) -> path::T {
@@ -681,6 +687,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     let custom_hhi_path: RefCell<Option<String>> = RefCell::new(None);
     let error_format: Cell<Option<diagnostics::Format>> = Cell::new(None);
     let force_dormant_start = Cell::new(false);
+    let force_streaming_diagnostics = Cell::new(false);
     let from = RefCell::new(from_default.to_string());
     let show_spinner: Cell<Option<bool>> = Cell::new(None);
     let show_tast = Cell::new(false);
@@ -803,7 +810,10 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         }
     };
     let files_to_check_ref = &files_to_check;
+    let saw_single = Cell::new(false);
+    let saw_single_ref = &saw_single;
     let add_single = move |x: String| -> Res {
+        saw_single_ref.set(true);
         files_to_check_ref.borrow_mut().insert(0, x);
         Ok(())
     };
@@ -1102,26 +1112,26 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
                 *isolation_move_to_ref.borrow_mut() = Some(s);
                 Ok(())
             })),
-            " <dir> move the directory named by --isolation-seed-dir into <dir>, under its own name, if it can move and the move introduces no errors; otherwise leave it where it was. Moves the files on disk and nothing else. The server should run with --config edenfs_file_watcher_enabled=true, or it may not see the move",
+            " <dir> move the directory named by --isolation-input-dir into <dir>, under its own name, if it can move and the move introduces no errors; otherwise leave it where it was. Moves the files on disk and nothing else. The server should run with --config edenfs_file_watcher_enabled=true, or it may not see the move",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-grow",
+            "--isolation-grow-clusters",
             Spec::Set(&isolation_grow),
             " grow a bigger cluster around each starting file, instead of reporting its smallest isolatable set",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-output",
+            "--isolation-clusters-file",
             Spec::String(Box::new(move |s| {
                 *isolation_output_ref.borrow_mut() = Some(s);
                 Ok(())
             })),
-            " <file> write clusters to <file> as JSON lines as they are found, and print only the summary",
+            " <file> write clusters to <file> as JSON lines as they are found; without it they go to a new file in the temporary directory, which the result names",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-framework",
+            "--isolation-input-framework",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_framework_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1130,7 +1140,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-list",
+            "--isolation-input-list",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_list_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1139,7 +1149,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-dir",
+            "--isolation-input-dir",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_dir_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1205,7 +1215,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-max-seeds",
+            "--isolation-max-input-files",
             Spec::Int(Box::new(move |n| {
                 isolation_max_seeds_ref.set(Some(n));
                 Ok(())
@@ -1214,9 +1224,9 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-offset",
+            "--isolation-skip-input-files",
             Spec::SetInt(&isolation_seed_offset),
-            " <n> skip the first <n> seeds; pair with --isolation-max-seeds to walk the seed list in chunks",
+            " <n> skip the first <n> seeds; pair with --isolation-max-input-files to walk the seed list in chunks",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
@@ -1500,6 +1510,12 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             &(" prints a list of all related classes or methods".to_string()
                 + " to the given class"),
             (ArgUserFacing, HelpModes),
+        ),
+        opt(
+            "--force-streaming-diagnostics",
+            Spec::Set(&force_streaming_diagnostics),
+            " Ensure errors and warnings are streamed even when the caller of `hh` is not a tty",
+            (ArgNonUserFacing, HelpOptions),
         ),
         opt(
             "--json",
@@ -2164,12 +2180,27 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         stdlib_exit(0)
     }
 
-    let args = match parse_without_command(
-        to_arg_specs(options),
-        &usage,
-        client_command::command_name(cmd),
-    ) {
-        Ok(args) => args,
+    let args = RefCell::new(Vec::new());
+    let first_positional = Cell::new(true);
+    let add_positional = |arg: String| -> Res {
+        if first_positional.replace(false) && arg.eq_ignore_ascii_case(client_command::command_name(cmd)) {
+            return Ok(());
+        }
+        let looks_like_file = arg.rsplit('/').next().unwrap_or_default()
+            .rsplit_once('.').is_some_and(|(_, extension)| !extension.is_empty());
+        if saw_single.get() && (arg == "-" || looks_like_file) {
+            add_single(arg)
+        } else if arg == "-" {
+            Err(Exn::Bad("unknown option '-'".to_string()))
+        } else {
+            args.borrow_mut().push(arg);
+            Ok(())
+        }
+    };
+    let mut specs = to_arg_specs(options);
+    specs.insert(0, ("-".to_string(), Spec::Unit(Box::new(|| add_positional("-".to_string()))), String::new()));
+    match parse_options(specs, &usage, &mut |arg| add_positional(arg)) {
+        Ok(()) => (),
         Err(Raised::ParseError(ArgError {
             message,
             usage: Some(_),
@@ -2184,6 +2215,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         Err(e) => return Err(e),
     };
 
+    let args = args.into_inner();
     validate_check_args(&invalid_warning_codes.borrow());
 
     if output_json.get() && output_jsonl.get() {
@@ -2212,17 +2244,17 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     let mode = match mode.unwrap_or(ModeStatus) {
         ModeIsolation(_) => {
             let options = isolation_options();
-            // Nothing grows without [--isolation-grow], so there is no cluster to cap.
+            // Nothing grows without [--isolation-grow-clusters], so there is no cluster to cap.
             if isolation_max_cluster_size.get().is_some() && !isolation_grow.get() {
                 die::bad_args(
-                    "--isolation-max-cluster-size caps a growing cluster; pass --isolation-grow to grow one",
+                    "--isolation-max-cluster-size caps a growing cluster; pass --isolation-grow-clusters to grow one",
                     None,
                 )
             }
             let mode_flags_given: Vec<String> = [
                 ("--isolation-movable", isolation_movable.get()),
                 ("--isolation-move-to", isolation_move_to.borrow().is_some()),
-                ("--isolation-grow", isolation_grow.get()),
+                ("--isolation-grow-clusters", isolation_grow.get()),
             ]
             .into_iter()
             .filter_map(|(flag, given)| given.then(|| flag.to_string()))
@@ -2304,6 +2336,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         custom_telemetry_data: custom_telemetry_data.into_inner(),
         error_format: error_format.get(),
         force_dormant_start: force_dormant_start.get(),
+        force_streaming_diagnostics: force_streaming_diagnostics.get(),
         from,
         show_spinner: show_spinner.get().unwrap_or(is_interactive),
         ignore_hh_version: ignore_hh_version.get(),
@@ -3290,10 +3323,10 @@ mod tests {
         assert_eq!(env.desc, "--isolation");
         let env = check(&[
             "--isolation",
-            "--isolation-grow",
-            "--isolation-output",
+            "--isolation-grow-clusters",
+            "--isolation-clusters-file",
             "out.jsonl",
-            "--isolation-seed-dir",
+            "--isolation-input-dir",
             "a/b",
             "--isolation-max-dependents",
             "7",
@@ -3306,9 +3339,9 @@ mod tests {
             "--isolation-max-memory",
             "50",
             "--isolation-allow-long-run",
-            "--isolation-max-seeds",
+            "--isolation-max-input-files",
             "4",
-            "--isolation-seed-offset",
+            "--isolation-skip-input-files",
             "2",
             &root,
         ])
@@ -3336,15 +3369,15 @@ mod tests {
             mode => panic!("{:?}", mode),
         };
         assert_eq!(
-            mode_of(&["--isolation-seed-dir", "d", "--isolation-movable", "--isolation", &root]),
+            mode_of(&["--isolation-input-dir", "d", "--isolation-movable", "--isolation", &root]),
             Mode::CheckMovability
         );
         assert_eq!(
-            mode_of(&["--isolation", "--isolation-seed-dir", "d", "--isolation-move-to", "e", &root]),
+            mode_of(&["--isolation", "--isolation-input-dir", "d", "--isolation-move-to", "e", &root]),
             Mode::MoveTo("e".to_string())
         );
         // Isolation flags alone select no mode.
-        assert_eq!(check(&["--isolation-grow", &root]).unwrap().mode, ModeStatus);
+        assert_eq!(check(&["--isolation-grow-clusters", &root]).unwrap().mode, ModeStatus);
         let env = check(&["--validate-isolation", "list.txt", &root]).unwrap();
         assert_eq!(env.mode, ModeValidateIsolation("list.txt".to_string()));
         assert_eq!(env.desc, "--validate-isolation");

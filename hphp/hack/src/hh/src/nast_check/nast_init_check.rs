@@ -7,20 +7,9 @@
 //! are properly initialized. To be more precise, this checks that if the
 //! constructor does not throw, it initializes all members.
 //!
-//! The OCaml check asks the typechecker two things, which are answered here
-//! from the declarations alone:
-//!
-//! - whether a property type requires initialization
-//!   (`type_does_not_require_init`: `null <: ty`, or `ty` is `dynamic`).
-//!   `Typer::requires_init` decides this for the types where it does not
-//!   take inference; for the others (a case type, a newtype with a lower
-//!   bound, a type parameter a type alias is applied to, ...) the answer is
-//!   `Unknown`. When that is the answer for a property that the constructor
-//!   may have to initialize, nothing of what the constructor is checked for
-//!   is reported for the class: a wrong list of uninitialized properties is
-//!   worse than none.
-//! - whether an expression is a call to a `noreturn` function or static
-//!   method (`Typing_func_terminality.expression_exits`).
+//! During typing, property types are localized in the class environment to test
+//! whether they admit null or are equivalent to dynamic. The standalone checker
+//! uses the declarations to approximate that test when no environment is available.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -171,26 +160,14 @@ struct Typer<'a> {
     folded: Arc<FoldedClass<R>>,
     /// Whether an answer that was needed could not be given.
     unknown: Cell<bool>,
-    /// The lookups of the typing environment to make as the OCaml makes them
-    /// (see [`Lookups`]), when the dependency edges are recorded.
+    /// The full typechecker supplies lookups in the class environment.
     lookups: Option<&'a dyn Lookups>,
 }
 
-/// Not in the OCaml: the lookups that the OCaml's check makes through the
-/// typing environment (`Typing_env.get_prop`, `Typing_phase.localize`,
-/// `Typing_subtype.is_sub_type`, `Typing_env.get_fun`, ...), which record the
-/// dependency edges of the class being checked. This port answers from the
-/// declarations alone, which records nothing; when the edges are recorded,
-/// `Typing_class` checks the class a second time with these lookups
-/// ([`record_dependency_edges`]), only for their edges. Edges are a set: only
-/// which lookups are made matters, not their order.
-pub(crate) trait Lookups {
-    /// `lookup_props` of one property, then, if `with_type`,
-    /// `type_does_not_require_init` of its type.
-    fn lookup_prop(&self, name: &str, with_type: bool);
-    /// `type_does_not_require_init` of `Decl_hint.hint` of the hint of a
-    /// static property.
-    fn static_prop_hint(&self, hint: &nast::Hint);
+trait Lookups {
+    /// Look up the property, optionally checking if its type requires initialization.
+    fn lookup_prop(&self, name: &str, with_type: bool) -> bool;
+    fn static_prop_requires_init(&self, hint: &nast::Hint) -> bool;
     /// `Typing_func_terminality.get_fun`
     fn get_fun(&self, name: &str);
     /// `Typing_func_terminality.static_meth_is_noreturn`
@@ -316,7 +293,9 @@ impl<'a> Typer<'a> {
                     match crate::ctx::naming_table_lookups::get_type_kind(&ctx, name.as_str()) {
                         Some(oxidized::naming_types::KindOfType::TTypedef) => {}
                         // A name that is not bound is localized as a class.
-                        Some(oxidized::naming_types::KindOfType::TClass) | None => return Requires::Yes,
+                        Some(oxidized::naming_types::KindOfType::TClass) | None => {
+                            return Requires::Yes;
+                        }
                     }
                 } else if let Ok(Some(_)) = self.ctx.shallow_decls.get_class(name) {
                     return Requires::Yes;
@@ -398,7 +377,7 @@ impl<'a> Typer<'a> {
             return true;
         }
         if let Some(lookups) = self.lookups {
-            lookups.lookup_prop(name, true);
+            return lookups.lookup_prop(name, true);
         }
         let name = PropName::new(name);
         // `Typing_env.get_prop`
@@ -446,7 +425,9 @@ impl<'a> Typer<'a> {
         // `Ast_provider.find_class_in_file`); the stores may also hold decls
         // of names that are not bound.
         if let Some(ctx) = crate::ctx::naming_table_lookups::provider(self.ctx) {
-            let Some(cls) = crate::ctx::naming_table_lookups::class_in_bound_file(&ctx, elt.origin.as_str()) else {
+            let Some(cls) =
+                crate::ctx::naming_table_lookups::class_in_bound_file(&ctx, elt.origin.as_str())
+            else {
                 return Pos::NONE;
             };
             return match cls.vars.iter().find(|cv| cv.id.1 == prop_name) {
@@ -1142,21 +1123,19 @@ pub fn class_(ctx: &Ctx, c: &nast::Class_, out: &mut Errors) {
 }
 
 #[cfg(feature = "port")]
-/// [`class_`], making the lookups of the typing environment that the OCaml
-/// makes, for their dependency edges (see [`Lookups`]); the errors found are
-/// not reported (`class_` reports them).
-pub(crate) fn record_dependency_edges(env: &crate::typing_env_types::Env, c: &nast::Class_) {
+/// `Nast_init_check.class_` in the class typing environment.
+pub(crate) fn class_with_env(env: &crate::typing_env_types::Env, c: &nast::Class_) {
     let lookups = TypingLookups {
         env: std::cell::RefCell::new(env.clone()),
         class_name: c.name.1.clone(),
     };
     let ctx = crate::typing_env::get_ctx(env);
-    class_with_lookups(&ctx, c, &mut Errors::default(), Some(&lookups))
+    let mut errors = Errors::default();
+    class_with_lookups(&ctx, c, &mut errors, Some(&lookups));
+    errors.publish();
 }
 
 #[cfg(feature = "port")]
-/// The [`Lookups`] of the OCaml, through the typing environment of the
-/// class (a copy: only the edges its lookups record are wanted).
 struct TypingLookups {
     env: std::cell::RefCell<crate::typing_env_types::Env>,
     class_name: String,
@@ -1165,22 +1144,28 @@ struct TypingLookups {
 #[cfg(feature = "port")]
 impl TypingLookups {
     /// `type_does_not_require_init env (Some ty)`
-    fn type_does_not_require_init(env: &mut crate::typing_env_types::Env, ty: &decl::Ty<R>) {
+    fn type_does_not_require_init(
+        env: &mut crate::typing_env_types::Env,
+        ty: &decl::Ty<R>,
+    ) -> bool {
         use crate::typing_make_type as mk;
         use crate::typing_reason as reason;
         use crate::typing_subtype::is_sub_type;
-        let (_ty_err_opt, ty) = crate::typing_phase::localize_no_subst(env, true, ty);
+        let (error, ty) = crate::typing_phase::localize_no_subst(env, true, ty);
+        if let Some(error) = error {
+            crate::typing_error_utils::add_typing_error(&error, env);
+        }
         let null = mk::null(reason::none());
-        let _ = is_sub_type(env, &null, &ty) || {
+        is_sub_type(env, &null, &ty) || {
             let dynamic = mk::dynamic(reason::none());
             is_sub_type(env, &dynamic, &ty) && is_sub_type(env, &ty, &dynamic)
-        };
+        }
     }
 }
 
 #[cfg(feature = "port")]
 impl Lookups for TypingLookups {
-    fn lookup_prop(&self, name: &str, with_type: bool) {
+    fn lookup_prop(&self, name: &str, with_type: bool) -> bool {
         use crate::decl_entry;
         use crate::typing_env;
         let mut env = self.env.borrow_mut();
@@ -1188,16 +1173,13 @@ impl Lookups for TypingLookups {
             decl_entry::T::Found(cls) => typing_env::get_prop(&env, &cls, name),
             _ => None,
         };
-        if let (Some(ce), true) = (ce, with_type) {
-            let ty = (*ce.ce_type).clone();
-            Self::type_does_not_require_init(&mut env, &ty);
-        }
+        with_type && ce.is_some_and(|ce| !Self::type_does_not_require_init(&mut env, &ce.ce_type))
     }
 
-    fn static_prop_hint(&self, hint: &nast::Hint) {
+    fn static_prop_requires_init(&self, hint: &nast::Hint) -> bool {
         let mut env = self.env.borrow_mut();
         let ty = crate::decl_hint::hint(&env.decl_env, hint);
-        Self::type_does_not_require_init(&mut env, &ty);
+        !Self::type_does_not_require_init(&mut env, &ty)
     }
 
     fn get_fun(&self, name: &str) {
@@ -1275,12 +1257,10 @@ fn class_with_lookups(
                     // `type_does_not_require_init` of `Decl_hint.hint` of the
                     // hint of the property, which is the type the property
                     // is declared with.
-                    let requires_init = match &cv.type_.1 {
-                        None => Requires::No,
-                        Some(hint) => {
-                            if let Some(lookups) = typer.lookups {
-                                lookups.static_prop_hint(hint);
-                            }
+                    let requires_init = match (&cv.type_.1, typer.lookups) {
+                        (None, _) => false,
+                        (Some(hint), Some(lookups)) => lookups.static_prop_requires_init(hint),
+                        (Some(_), None) => {
                             let prop =
                                 shallow
                                     .as_ref()
@@ -1291,14 +1271,13 @@ fn class_with_lookups(
                                             name.strip_prefix('$').unwrap_or(name) == cv.id.1
                                         })
                                     });
-                            match prop {
-                                Some(prop) => typer.requires_init(&prop.ty, TyContext::OWN, FUEL),
-                                None => Requires::Unknown,
-                            }
+                            prop.is_some_and(|prop| {
+                                typer.requires_init(&prop.ty, TyContext::OWN, FUEL) == Requires::Yes
+                            })
                         }
                     };
                     // Nothing is reported when the answer is not known.
-                    if requires_init == Requires::Yes {
+                    if requires_init {
                         out.add(NastCheckError::MissingAssign(cv.id.0.clone()));
                     }
                 }

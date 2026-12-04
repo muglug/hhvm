@@ -53,7 +53,9 @@ fn trailing_end_offset(node: &PositionedSyntax) -> usize {
 ///
 /// We would return the following:
 ///
-///     Some ((25, 16), 1)
+/// ```ocaml
+/// Some ((25, 16), 1)
+/// ```
 ///
 /// Returns None if the given offset is not inside a function call.
 fn get_positional_info(
