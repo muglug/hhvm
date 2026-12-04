@@ -71,7 +71,7 @@ fn check(ctx: &Arc<Ctx>, name: &str) -> String {
     };
     let errors = crate::diagnostics::drop_fixmed_errors_in_files(errors);
     let mut out = vec![];
-    hstc::write_error_list(
+    hstc::write_diagnostics_list(
         crate::diagnostics::format_or_default(None),
         errors,
         &mut out,

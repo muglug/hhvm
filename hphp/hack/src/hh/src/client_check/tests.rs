@@ -112,7 +112,7 @@ fn isolation_result() -> server_isolation_types::Result {
 
 fn isolation_text(result: &server_isolation_types::Result, clusters_file: Option<&str>) -> String {
     let mut out = vec![];
-    write_isolation_result(&mut out, result, clusters_file).unwrap();
+    output_isolation_result(&mut out, result, clusters_file).unwrap();
     String::from_utf8(out).unwrap()
 }
 

@@ -741,9 +741,9 @@ fn event_to_string(event: &Event) -> String {
             timestamp: _,
         })))) => match errors.iter().next() {
             None => "Errors_file(anomalous empty report)".to_string(),
-            Some((file, errors_in_file)) => format!(
+            Some((file, diagnostics_in_file)) => format!(
                 "Errors_file({} errors in {}, ...)",
-                errors_in_file.len(),
+                diagnostics_in_file.len(),
                 relative_path::suffix(file)
             ),
         },
@@ -3157,7 +3157,7 @@ fn handle_errors_file_item(
             // Why only newer than start time? There are a lot of scenarios but all boil down to this
             // simple rule. (See the OCaml for the five of them.)
             let mut acc = lenv.uris_with_standalone_diagnostics.clone();
-            for (path, file_errors) in errors.iter() {
+            for (path, file_diagnostics) in errors.iter() {
                 let path = relative_path::to_absolute(path);
                 let uri = path_string_to_lsp_uri(&path, &path);
                 if lenv.uris_with_unsaved_changes.contains(&uri) {
@@ -3167,13 +3167,13 @@ fn handle_errors_file_item(
                     Some((existing_timestamp, _diagnostics_from))
                         if *existing_timestamp > start_time => {}
                     _ => {
-                        let file_errors =
-                            filter_diagnostics::filter_with_hash(error_filter, file_errors.clone());
+                        let file_diagnostics =
+                            filter_diagnostics::filter_with_hash(error_filter, file_diagnostics.clone());
                         // We do not precompute additional diagnostic information (like
-                        // where to display additional LSP visual hints) for errors
+                        // where to display additional LSP visual hints) for diagnostics
                         // received from the server. They will in general only be received
                         // for closed files anyways.
-                        let diagnostics: Vec<Diagnostic> = file_errors
+                        let diagnostics: Vec<Diagnostic> = file_diagnostics
                             .into_iter()
                             .map(client_ide_message::diagnostic_of_finalized_error_without_related_hints)
                             .collect();
@@ -4381,7 +4381,7 @@ fn handle_client_message(
         // textDocument/codeAction request
         (State::Running(_), RequestMessage(id, CodeActionRequest(params))) => {
             cancel_if_stale(client, timestamp, SHORT_TIMEOUT)?;
-            let (result, _file_path, errors_opt) = do_code_action::do_code_action(
+            let (result, _file_path, diagnostics_opt) = do_code_action::do_code_action(
                 ide_service,
                 tracking_id,
                 ref_unblocked_time,
@@ -4394,9 +4394,9 @@ fn handle_client_message(
                 id,
                 &LspResult::CodeActionResult(result, params.clone()),
             );
-            match errors_opt {
+            match diagnostics_opt {
                 None => {}
-                Some(_errors) => {
+                Some(_diagnostics) => {
                     let uri = &params.text_document.uri;
                     if let State::Running(renv) = state {
                         renv.uris_that_need_check.insert(
@@ -4698,6 +4698,7 @@ pub fn main(
         verbose_to_file: args.verbose,
         client_lsp_log_fn: log_filename,
         error_filter: error_filter.clone(),
+        lwt_libev_engine: local_config.lwt_libev_engine,
     });
     let ide_notifications = forward_ide_notifications(&ide_service);
     background_status_refresher(&ide_service);

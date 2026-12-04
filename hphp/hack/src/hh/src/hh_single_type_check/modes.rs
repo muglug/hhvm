@@ -560,13 +560,13 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
         Mode::ApplyQuickfixes => {
             let path = input.expect_single_file()?;
             let (ctx, _entry) = provider_context::add_entry_if_missing(ctx, path.clone());
-            let (errors, _) = compute_tasts(Some(false), &ctx, files_info, files_contents);
+            let (diagnostics, _) = compute_tasts(Some(false), &ctx, files_info, files_contents);
             // `Relative_path.Map.find files_contents path`
             let src = match files_contents.iter().find(|(p, _)| *p == path) {
                 Some((_, src)) => src.clone(),
                 None => return Err(Uncaught::not_found().into()),
             };
-            let quickfixes: Vec<_> = diagnostics::get_diagnostic_list(Some(false), errors)
+            let quickfixes: Vec<_> = diagnostics::get_diagnostic_list(Some(false), diagnostics)
                 .iter()
                 // If an error has multiple possible quickfixes, take the first.
                 .filter_map(|e| crate::user_diagnostic::quickfixes(e).into_iter().next())
@@ -628,7 +628,7 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
                 tcopt.tco_dynamic_inference = true;
                 tcopt
             });
-            let (_errors, tasts) = compute_tasts(None, ctx, files_info, files_contents);
+            let (_diagnostics, tasts) = compute_tasts(None, ctx, files_info, files_contents);
             let print_json = |json: &crate::yojson::safe::T| {
                 println!("{}", crate::yojson::safe::pretty_to_string(json))
             };
@@ -679,7 +679,7 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
         Mode::DumpNast => {
             let (errors, nasts) =
                 diagnostics::do_(None, || create_nasts(ctx, files_info));
-            print_errors_if_present(errors);
+            print_diagnostics_if_present(errors);
             print_nasts(
                 should_print_position,
                 &nasts,
@@ -690,8 +690,8 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
             Ok(OK)
         }
         Mode::DumpTast => {
-            let (errors, tasts) = compute_tasts_expand_types(ctx, files_info, files_contents);
-            print_errors_if_present(diagnostics::merge(parse_errors.clone(), errors));
+            let (diagnostics, tasts) = compute_tasts_expand_types(ctx, files_info, files_contents);
+            print_diagnostics_if_present(diagnostics::merge(parse_errors.clone(), diagnostics));
             print_tasts(should_print_position, tasts, ctx);
             Ok(OK)
         }
@@ -727,21 +727,15 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
             if crate::map_reduce::not_ported(&provider_context::get_tcopt(ctx)).is_some() {
                 return Err(mode_not_ported(mode));
             }
-            // `compute_tasts_by_name ctx files_info files_contents`
-            let (nast_errors, nasts) =
-                diagnostics::do_(Some(true), || compute_nasts(ctx, files_info, files_contents));
-            let mut errors = nast_errors;
-            let mut tasts = vec![];
-            for (fn_, full_ast) in nasts {
-                let (tast_errors, by_names) =
-                    crate::typing_check_job::calc_errors_and_tast(ctx, Some(true), &fn_, full_ast);
-                errors = diagnostics::merge(errors, tast_errors);
-                tasts.push((fn_, by_names));
-            }
-            print_errors_if_present(diagnostics::merge(parse_errors.clone(), errors.clone()));
+            let (diagnostics, tasts) =
+                compute_tasts_by_name(Some(true), ctx, files_info, files_contents);
+            print_diagnostics_if_present(diagnostics::merge(
+                parse_errors.clone(),
+                diagnostics.clone(),
+            ));
             let reduced = tasts
                 .iter()
-                .map(|(fn_, tasts)| crate::map_reduce::map(ctx, fn_, tasts, &errors))
+                .map(|(fn_, tasts)| crate::map_reduce::map(ctx, fn_, tasts, &diagnostics))
                 .fold(crate::map_reduce::empty(), crate::map_reduce::reduce);
             let json = crate::map_reduce::yojson_of_t(&reduced);
             print!("{}", crate::yojson::safe::pretty_to_string(&json));
@@ -773,8 +767,9 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
         Mode::IdeDiagnostics => {
             let path = input.expect_single_file()?;
             let (ctx, entry) = provider_context::add_entry_if_missing(ctx, path);
-            let (errors, _tasts) = compute_tasts_expand_types(&ctx, files_info, files_contents);
-            crate::ide_diagnostics_cli_lib::run(&ctx, &entry, errors);
+            let (diagnostics, _tasts) =
+                compute_tasts_expand_types(&ctx, files_info, files_contents);
+            crate::ide_diagnostics_cli_lib::run(&ctx, &entry, diagnostics);
             Ok(OK)
         }
         #[cfg(feature = "server")]
@@ -793,9 +788,13 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
         }
         #[cfg(feature = "server")]
         Mode::CountImpreciseTypes => {
-            let (errors, tasts) = compute_tasts_expand_types(ctx, files_info, files_contents);
-            if diagnostics::has_errors(None, &errors) {
-                crate::hh_single_type_check::print_errors(error_format, errors, input.max_errors);
+            let (diagnostics, tasts) = compute_tasts_expand_types(ctx, files_info, files_contents);
+            if diagnostics::has_errors(None, &diagnostics) {
+                crate::hh_single_type_check::print_diagnostics(
+                    error_format,
+                    diagnostics,
+                    input.max_errors,
+                );
                 print!("Did not count imprecise types because there are typing errors.");
                 Ok(2)
             } else {
@@ -812,8 +811,12 @@ pub fn handle_mode(mode: &Mode, input: Input) -> anyhow::Result<u8> {
         }
         #[cfg(feature = "server")]
         Mode::RunSimpliHack => {
-            let (errors, tasts) = compute_tasts(None, ctx, files_info, files_contents);
-            crate::hh_single_type_check::print_error_list(error_format, errors, input.max_errors);
+            let (diagnostics, tasts) = compute_tasts(None, ctx, files_info, files_contents);
+            crate::hh_single_type_check::print_diagnostics_list(
+                error_format,
+                diagnostics,
+                input.max_errors,
+            );
             for (fn_, tast) in &tasts {
                 let prompts = crate::simplihack_prompt::find(ctx, tast);
                 println!("{}", relative_path::to_absolute(fn_));
@@ -1044,12 +1047,12 @@ fn decl_parse_typecheck_and_then(
     let mut stats = crate::check::Stats::default();
     crate::check::declare_files(ctx, &decl_paths, &mut stats);
     let parse_errors = crate::hh_single_type_check::parse_name_and_decl(ctx, &files_info);
-    let (errors, _tasts) = compute_tasts_expand_types(ctx, &files_info, files_contents);
-    let errors = diagnostics::merge(parse_errors, errors);
-    if diagnostics::has_no_errors(None, &errors) {
+    let (diagnostics, _tasts) = compute_tasts_expand_types(ctx, &files_info, files_contents);
+    let diagnostics = diagnostics::merge(parse_errors, diagnostics);
+    if diagnostics::has_no_errors(None, &diagnostics) {
         Some(files_info)
     } else {
-        print_errors_if_present(errors);
+        print_diagnostics_if_present(diagnostics);
         None
     }
 }
@@ -1224,13 +1227,14 @@ fn dump_debug_deps() {
     println!("{}", crate::format::asprintf(|fmt| pp_debug_deps(fmt, &entries)))
 }
 
-/// `print_errors_if_present`
-fn print_errors_if_present(errors: diagnostics::T) {
-    if !diagnostics::has_no_errors_or_warnings(None, &errors) {
-        let errors_output =
-            crate::diagnostics::convert_errors_to_string(&diagnostics::get_sorted_diagnostic_list(None, errors));
+/// `print_diagnostics_if_present`
+fn print_diagnostics_if_present(diagnostics: diagnostics::T) {
+    if !diagnostics::has_no_errors_or_warnings(None, &diagnostics) {
+        let diagnostics_output = crate::diagnostics::convert_errors_to_string(
+            &diagnostics::get_sorted_diagnostic_list(None, diagnostics),
+        );
         println!("Errors:");
-        for err_output in errors_output {
+        for err_output in diagnostics_output {
             println!("  {}", err_output);
         }
     }
@@ -1246,12 +1250,12 @@ fn compute_tasts_expand_types(
     diagnostics::T,
     Vec<(relative_path::T, Vec<crate::tast::Def>)>,
 ) {
-    let (errors, tasts) = compute_tasts(None, ctx, files_info, interesting_files);
+    let (diagnostics, tasts) = compute_tasts(None, ctx, files_info, interesting_files);
     let tasts = tasts
         .into_iter()
         .map(|(fn_, tast)| (fn_, crate::tast_expand::expand_program(ctx, tast)))
         .collect();
-    (errors, tasts)
+    (diagnostics, tasts)
 }
 
 /// `print_nasts ~should_print_position nasts filenames`
@@ -1329,6 +1333,30 @@ fn compute_nasts(
         .into_iter()
         .filter(|(fn_, _)| interesting_files.iter().any(|(p, _)| p == fn_))
         .collect()
+}
+
+#[cfg(feature = "server")]
+fn compute_tasts_by_name(
+    drop_fixmed: Option<bool>,
+    ctx: &crate::provider_context::T,
+    files_info: &[relative_path::T],
+    interesting_files: &[(relative_path::T, bstr::BString)],
+) -> (
+    diagnostics::T,
+    Vec<(relative_path::T, crate::tast::ByNames)>,
+) {
+    let (nast_errors, nasts) = diagnostics::do_(drop_fixmed, || {
+        compute_nasts(ctx, files_info, interesting_files)
+    });
+    let mut diagnostics = nast_errors;
+    let mut tasts = Vec::with_capacity(nasts.len());
+    for (fn_, full_ast) in nasts {
+        let (tast_diagnostics, by_names) =
+            crate::typing_check_job::calc_errors_and_tast(ctx, drop_fixmed, &fn_, full_ast);
+        diagnostics = diagnostics::merge(diagnostics, tast_diagnostics);
+        tasts.push((fn_, by_names));
+    }
+    (diagnostics, tasts)
 }
 
 /// `compute_tasts ?drop_fixmed ctx files_info interesting_files`: the

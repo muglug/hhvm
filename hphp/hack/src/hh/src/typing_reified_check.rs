@@ -171,9 +171,21 @@ impl TypeValidator for Validator {
     }
 }
 
+fn is_mergeable_splat_operand(env: &crate::typing_env_types::Env, ty: &Ty) -> bool {
+    let mut env = env.clone();
+    let (_, ty) = crate::typing_utils::strip_supportdyn(&mut env, ty.clone());
+    let ty = env::expand_type(&mut env, ty);
+    matches!(get_node(&ty), Ty_::Tshape(_) | Ty_::Tdynamic(_))
+        || crate::typing_defs::is_nothing(&ty)
+}
+
 /// HHVM compares case types by witness. Other unions cannot appear in a
 /// reified argument, including unions that a shape spread would produce.
 pub struct UnionValidator;
+
+pub fn union_validator() -> UnionValidator {
+    UnionValidator
+}
 
 impl TypeValidator for UnionValidator {
     fn on_tunion(&self, acc: ValidationState, r: &R, tyl: &[DeclTy]) -> ValidationState {
@@ -198,14 +210,10 @@ impl TypeValidator for UnionValidator {
                 .iter()
                 .map(|ty| crate::typing_phase::localize(&ety_env, &mut local_env, ty).1)
                 .collect();
-            let is_mergeable = |ty: &Ty| {
-                let mut env = local_env.clone();
-                let (_, stripped) = crate::typing_utils::strip_supportdyn(&mut env, ty.clone());
-                let expanded = env::expand_type(&mut env, stripped);
-                matches!(get_node(&expanded), Ty_::Tshape(_) | Ty_::Tdynamic(_))
-                    || crate::typing_defs::is_nothing(&expanded)
-            };
-            if !elems.iter().all(is_mergeable) {
+            if !elems
+                .iter()
+                .all(|ty| is_mergeable_splat_operand(&local_env, ty))
+            {
                 acc = self.invalid(acc, r, "a shape splat of a type that may be a union");
             } else if !crate::typing_shape_disjointness::violations(&elems, &local_env).is_empty() {
                 acc = self.invalid(acc, r, "a shape splat whose elements may overlap");

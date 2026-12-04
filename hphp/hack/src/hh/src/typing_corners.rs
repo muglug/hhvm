@@ -474,25 +474,29 @@ pub mod field {
         Visitor.on_type(false, ty)
     }
 
+    fn intersect_with_splat(left_ty: Ty, right_ty: Ty) -> Ty {
+        let r = get_reason(&left_ty).clone();
+        let mixed = make_type::mixed(r.clone());
+        if typing_defs::is_nothing(&left_ty)
+            || splat_elem::compare(&left_ty, &right_ty).is_eq()
+            || typing_defs::equal_locl_ty(&right_ty, &mixed)
+        {
+            left_ty
+        } else if typing_defs::is_nothing(&right_ty) || typing_defs::equal_locl_ty(&left_ty, &mixed)
+        {
+            right_ty
+        } else {
+            make_type::intersection(r, vec![left_ty, right_ty])
+        }
+    }
+
     /// Avoid reentering subtyping while projecting the fields of a recursive bound.
     pub fn meet(left: T, right: T, env: &mut Env) -> T {
-        let reason = get_reason(&left.ty).clone();
-        let ty = if has_shape_splat(&left.ty) || has_shape_splat(&right.ty) {
-            let mixed = make_type::mixed(reason.clone());
-            if typing_defs::is_nothing(&left.ty)
-                || splat_elem::compare(&left.ty, &right.ty).is_eq()
-                || typing_defs::equal_locl_ty(&right.ty, &mixed)
-            {
-                left.ty
-            } else if typing_defs::is_nothing(&right.ty)
-                || typing_defs::equal_locl_ty(&left.ty, &mixed)
-            {
-                right.ty
-            } else {
-                make_type::intersection(reason, vec![left.ty, right.ty])
-            }
+        let (left_ty, right_ty) = (left.ty, right.ty);
+        let ty = if has_shape_splat(&left_ty) || has_shape_splat(&right_ty) {
+            intersect_with_splat(left_ty, right_ty)
         } else {
-            typing_intersection::intersect(env, reason, left.ty, right.ty)
+            typing_intersection::intersect(env, get_reason(&left_ty).clone(), left_ty, right_ty)
         };
         ShapeFieldType {
             optional: left.optional && right.optional,

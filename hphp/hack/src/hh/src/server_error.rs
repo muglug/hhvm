@@ -15,7 +15,6 @@ use crate::hh_version;
 use crate::pos::Absolute;
 use crate::telemetry;
 use crate::user_diagnostic;
-use crate::user_diagnostic::Severity;
 use crate::yojson::safe as yojson;
 
 /// `Diagnostics.finalized_diagnostic`
@@ -39,16 +38,16 @@ fn flush(oc: &mut dyn std::io::Write) {
 // Error module
 // ****************************************************************************
 
-fn get_error_list_json(
-    error_format: Option<Format>,
-    error_list: &[FinalizedDiagnostic],
+fn get_diagnostics_json(
+    diagnostic_format: Option<Format>,
+    diagnostics: &[FinalizedDiagnostic],
     passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) -> yojson::T {
-    let error_format = diagnostics::format_or_default(error_format);
+    let diagnostic_format = diagnostics::format_or_default(diagnostic_format);
     // for extended reasons, we produce a human-readable format.
-    let human_formatter: Option<&dyn Fn(&FinalizedDiagnostic) -> String> = match error_format {
+    let human_formatter: Option<&dyn Fn(&FinalizedDiagnostic) -> String> = match diagnostic_format {
         Format::Extended => Some(&extended_diagnostic_formatter::to_string),
         Format::Context
         | Format::Agent
@@ -57,12 +56,13 @@ fn get_error_list_json(
         | Format::Plain
         | Format::PlainHighlighted => None,
     };
-    let error_list = error_list.iter()
+    let diagnostics_json = diagnostics
+        .iter()
         .map(|e| user_diagnostic::to_json(human_formatter, |s| s, e))
         .collect();
     let properties = vec![
         ("passed".to_string(), yojson::T::Bool(passed)),
-        ("errors".to_string(), yojson::T::List(error_list)),
+        ("errors".to_string(), yojson::T::List(diagnostics_json)),
         ("version".to_string(), hh_version::version_json()),
     ];
     // (`save_state_result`: as the OCaml had it with `--save-state`, for the
@@ -92,51 +92,37 @@ fn get_error_list_json(
     yojson::T::Assoc(properties)
 }
 
-fn print_error_list_json(
+fn print_diagnostics_json(
     oc: &mut dyn std::io::Write,
-    error_format: Option<Format>,
-    error_list: &[FinalizedDiagnostic],
+    diagnostic_format: Option<Format>,
+    diagnostics: &[FinalizedDiagnostic],
     passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) {
-    let res = get_error_list_json(error_format, error_list, passed, save_state_result, recheck_stats);
+    let res = get_diagnostics_json(diagnostic_format, diagnostics, passed, save_state_result, recheck_stats);
     // `Yojson.Safe.to_channel`: the compact form, with no newline.
     output_string(oc, &yojson::to_string(&res));
     flush(oc);
 }
 
-pub fn print_error_list(
-    oc: &mut dyn std::io::Write,
-    stale_msg: Option<&str>,
-    output_json: bool,
-    error_format: Option<Format>,
-    error_list: &[FinalizedDiagnostic],
-    recheck_stats: Option<&telemetry::T>,
-) {
-    let passed = !error_list.iter().any(|e| matches!(e.severity, Severity::Err));
-    print_diagnostics(oc, stale_msg, output_json, error_format, error_list, passed, None, recheck_stats)
-}
-
-/// `print_error_list oc ~stale_msg ~output_json ~error_format ~error_list
-/// ~save_state_result ~recheck_stats`, as the OCaml had it before
-/// `--save-state` was removed (the saved-state producer uses it).
+/// `Server_error.print_diagnostics`. The saved-state producer also supplies its result.
 pub fn print_diagnostics(
     oc: &mut dyn std::io::Write,
     stale_msg: Option<&str>,
     output_json: bool,
-    error_format: Option<Format>,
-    error_list: &[FinalizedDiagnostic],
+    diagnostic_format: Option<Format>,
+    diagnostics: &[FinalizedDiagnostic],
     passed: bool,
     save_state_result: Option<&crate::save_state_service_types::SaveStateResult>,
     recheck_stats: Option<&telemetry::T>,
 ) {
     if output_json {
-        print_error_list_json(oc, error_format, error_list, passed, save_state_result, recheck_stats)
-    } else if error_list.is_empty() {
+        print_diagnostics_json(oc, diagnostic_format, diagnostics, passed, save_state_result, recheck_stats)
+    } else if diagnostics.is_empty() {
         output_string(oc, "No errors!\n")
     } else {
-        let sl: Vec<String> = error_list.iter().map(user_diagnostic::to_string).collect();
+        let sl: Vec<String> = diagnostics.iter().map(user_diagnostic::to_string).collect();
         let sl = crate::rt::ocaml_list::dedup_and_sort(sl, |a, b| a.as_bytes().cmp(b.as_bytes()));
         for s in sl {
             output_string(oc, &s);
@@ -151,23 +137,26 @@ pub fn print_diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use crate::user_diagnostic::Severity;
     use super::*;
     use crate::rt::diagnostic_fixtures as fx;
 
     fn print(
         stale_msg: Option<&str>,
         output_json: bool,
-        error_format: Option<Format>,
-        error_list: &[FinalizedDiagnostic],
+        diagnostic_format: Option<Format>,
+        diagnostics: &[FinalizedDiagnostic],
         recheck_stats: Option<&telemetry::T>,
     ) -> String {
         let mut out: Vec<u8> = vec![];
-        print_error_list(
+        print_diagnostics(
             &mut out,
             stale_msg,
             output_json,
-            error_format,
-            error_list,
+            diagnostic_format,
+            diagnostics,
+            !diagnostics.iter().any(|d| matches!(d.severity, Severity::Err)),
+            None,
             recheck_stats,
         );
         String::from_utf8(out).unwrap()
@@ -278,12 +267,14 @@ mod tests {
                     vec![],
                 );
                 let mut out: Vec<u8> = vec![];
-                print_error_list(
+                print_diagnostics(
                     &mut out,
                     None,
                     true,
                     Some(Format::Extended),
-                    &[e.clone()],
+                    std::slice::from_ref(&e),
+                    false,
+                    None,
                     None,
                 );
                 let human = extended_diagnostic_formatter::to_string(&e);

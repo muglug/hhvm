@@ -558,8 +558,13 @@ fn destroy(t: &T, tracking_id: &str) {
                     log(&format!("ClientIdeService.destroy {}", message))
                 }
             }
-            // `Daemon.force_quit t.daemon_handle`: see the module doc.
-            *t.0.out_fd.lock().unwrap() = None;
+            // Another stop may have closed the daemon's input while we awaited Shutdown.
+            match get_state(t) {
+                State::Stopped(_) => {}
+                State::Uninitialized | State::FailedToInitialize(_) | State::Initialized { .. } => {
+                    *t.0.out_fd.lock().unwrap() = None;
+                }
+            }
         }
     }
     lwt_message_queue::close(&t.0.messages_to_send);
@@ -612,10 +617,7 @@ fn cleanup_upon_shutdown_or_exn(t: &T, e: Option<&exception::T>) {
             log("Normal shutdown due to message-queue closure");
             stop_reason::T::Closed
         }
-        Some(e) => {
-            client_ide_utils::log_bug(None, Some(e), true, "shutdown");
-            stop_reason::T::Crashed
-        }
+        Some(_) => stop_reason::T::Crashed,
     };
     // We might as well call 'stop' in both cases; there'll be no harm.
     match get_state(t) {
@@ -624,6 +626,11 @@ fn cleanup_upon_shutdown_or_exn(t: &T, e: Option<&exception::T>) {
             log("Shutting down...");
             stop(t, "cleanup_or_shutdown", stop_reason, e)
         }
+    }
+    if let Some(e) = e {
+        // The OCaml daemon can also exit with IDE_select_error. The Rust daemon
+        // uses channels and has no Unix.select engine or process to reap.
+        client_ide_utils::log_bug(None, Some(e), true, "shutdown");
     }
 }
 

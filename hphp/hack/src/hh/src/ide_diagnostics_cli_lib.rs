@@ -174,9 +174,9 @@ fn diagnostics_to_underlines(st: &source_text::T, diagnostics: &[client_ide_mess
     acc
 }
 
-fn run_exn(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, errors: diagnostics::T) {
-    let errors = diagnostics::get_sorted_diagnostic_list(None, errors);
-    let error_hashes: Vec<_> = errors
+fn run_exn(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, diagnostics: diagnostics::T) {
+    let diagnostics_list = diagnostics::get_sorted_diagnostic_list(None, diagnostics);
+    let diagnostic_hashes: Vec<_> = diagnostics_list
         .iter()
         .map(|err| {
             (
@@ -185,7 +185,7 @@ fn run_exn(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, erro
             )
         })
         .collect();
-    let diagnostics = crate::ide_diagnostics::convert(ctx, entry, error_hashes);
+    let diagnostics = crate::ide_diagnostics::convert(ctx, entry, diagnostic_hashes);
     let path = &entry.path;
     // `entry.Provider_context.source_text |> Option.value_exn`
     let st = crate::ast_provider::compute_source_text(entry);
@@ -200,14 +200,14 @@ fn run_exn(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, erro
     let _ = std::io::stdout().write_all(&rewritten);
 }
 
-pub fn run(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, errors: diagnostics::T) {
+pub fn run(ctx: &provider_context::T, entry: &Arc<provider_context::Entry>, diagnostics: diagnostics::T) {
     // `| exception exn -> print_endline @@ Exn.to_string exn`
     // (The panics that stand for OCaml exceptions are printed below, not by
     // the panic hook.)
     let reported = |payload: &(dyn std::any::Any + Send)| {
         crate::hh_single_type_check::uncaught_of_payload(payload).is_some()
     };
-    match crate::rt::quiet_panic::catch_reported(reported, || run_exn(ctx, entry, errors)) {
+    match crate::rt::quiet_panic::catch_reported(reported, || run_exn(ctx, entry, diagnostics)) {
         Ok(()) => {}
         Err(payload) => match crate::hh_single_type_check::uncaught_of_payload(&*payload) {
             Some(exn) => println!("{}", exn),

@@ -239,7 +239,7 @@ fn create_agentic_user_prompt(ctxt_pos: &Absolute, user_error: &FinalizedDiagnos
     bytes_to_string(buf)
 }
 
-// -- Generate code actions from errors -------------------------------------
+// -- Generate code actions from diagnostics -------------------------------------
 
 /// `Printf.sprintf "%x"` of an OCaml int (63 bits, printed unsigned).
 fn ocaml_hex(n: isize) -> String {
@@ -326,8 +326,8 @@ fn error_to_show_sidebar_chat_command(user_error: &FinalizedDiagnostic, line_agn
     cat::Command { title, command_args }
 }
 
-fn errors_to_commands(errors: diagnostics::T, selection: &Pos) -> Vec<cat::Command> {
-    diagnostics::get_diagnostic_list(Some(false), errors)
+fn diagnostics_to_commands(diagnostics: diagnostics::T, selection: &Pos) -> Vec<cat::Command> {
+    diagnostics::get_diagnostic_list(Some(false), diagnostics)
         .iter()
         .flat_map(|user_error| {
             if crate::pos::contains(&user_diagnostic::get_pos(user_error), selection) {
@@ -466,8 +466,8 @@ pub fn find(
         tast,
         telemetry: _,
     } = tast_provider::compute_tast_and_errors_quarantined(ctx, entry, error_filter);
-    let mut error_commands = errors_to_commands(diagnostics, pos);
+    let mut diagnostic_commands = diagnostics_to_commands(diagnostics, pos);
     let simplihack_commands = generate_simplihack_commands(ctx, &tast, pos);
-    error_commands.extend(simplihack_commands);
-    error_commands
+    diagnostic_commands.extend(simplihack_commands);
+    diagnostic_commands
 }

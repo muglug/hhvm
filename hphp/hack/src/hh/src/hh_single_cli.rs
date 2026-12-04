@@ -609,14 +609,14 @@ fn check_single_exn(
             })?;
             // This means builtins had errors, so lets just print those if we see them
             if !hh::diagnostics::has_no_errors_or_warnings(None, &parse_errors) {
-                hstc::write_error_list(error_format, parse_errors, &mut oc, max_errors);
+                hstc::write_diagnostics_list(error_format, parse_errors, &mut oc, max_errors);
             } else {
                 // `Typing_log.out_channel := oc`
                 let log_oc = oc.try_clone()?;
                 hh::typing_log::OUT_CHANNEL.with(|c| *c.borrow_mut() = Box::new(log_oc));
                 let parse_errors = hstc::parse_name_and_decl(&ctx, &to_ox(&paths));
-                let errors = hstc::check_file(&ctx, parse_errors, &to_ox(&paths));
-                hstc::write_error_list(error_format, errors, &mut oc, max_errors);
+                let diagnostics = hstc::check_file(&ctx, parse_errors, &to_ox(&paths));
+                hstc::write_diagnostics_list(error_format, diagnostics, &mut oc, max_errors);
                 hh::typing_log::OUT_CHANNEL
                     .with(|c| *c.borrow_mut() = Box::new(std::io::stdout()));
             }
@@ -625,7 +625,7 @@ fn check_single_exn(
                 .map_err(|e| hh::sys_utils::SysError::of_io_error(&tmp_path, &e))?;
             return Ok(ExitCode::SUCCESS);
         }
-        let errors = hh::diagnostics::merge(
+        let diagnostics = hh::diagnostics::merge(
             package_config_errors,
             hstc::parse_name_and_decl(&ctx, &to_ox(&decl_paths)),
         );
@@ -651,7 +651,7 @@ fn check_single_exn(
                     files_info.dedup();
                     files_info
                 },
-                parse_errors: errors,
+                parse_errors: diagnostics,
                 max_errors,
                 error_format,
                 batch_mode,
@@ -662,10 +662,10 @@ fn check_single_exn(
             return Ok(ExitCode::from(code));
         }
         // `Errors`: "Don't typecheck builtins"
-        let errors = hstc::check_file(&ctx, errors, &to_ox(&paths));
+        let diagnostics = hstc::check_file(&ctx, diagnostics, &to_ox(&paths));
         let error_format =
             hh::diagnostics::format_or_default(error_format_of_args(&error_format_args));
-        let has_errors = hstc::print_error_list(error_format, errors, max_errors);
+        let has_errors = hstc::print_diagnostics_list(error_format, diagnostics, max_errors);
         return Ok(if has_errors {
             ExitCode::from(2)
         } else {

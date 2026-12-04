@@ -994,7 +994,6 @@ fn update_naming_table(
         );
         let ctx = provider_utils::ctx_from_server_env(&env);
         let old_names_per_file =
-            // TODO(T298623016): Populate old hashes independently of remote fetching.
             if crate::typechecker_options::must_populate_old_decl_hashes(crate::provider_context::get_tcopt(&ctx)) {
                 let add_parsed_file = |mut files: RPMap<file_info::T>, path: &relative_path::T| {
                     let file_info = naming_table::get_file_info(&env.naming_table, path)

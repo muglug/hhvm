@@ -25,13 +25,13 @@ pub(crate) fn do_code_action(
     Option<Vec<client_ide_message::FinalizedDiagnostic>>,
 ), Exn> {
     let (document, range, file_path) = location_of_code_action_request(editor_open_files, params)?;
-    let (actions, errors_opt) = ide_rpc(
+    let (actions, diagnostics_opt) = ide_rpc(
         ide_service,
         tracking_id,
         ref_unblocked_time,
         client_ide_message::request::code_action(document, range),
     )?;
-    Ok((actions, file_path, errors_opt))
+    Ok((actions, file_path, diagnostics_opt))
 }
 
 /// `do_codeAction_resolve`

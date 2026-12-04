@@ -1117,14 +1117,14 @@ impl<'a, 'e> Checker<'a, 'e> {
     }
 }
 
-/// `Nast_init_check.class_`
-pub fn class_(ctx: &Ctx, c: &nast::Class_, out: &mut Errors) {
+/// Initializer checking for the standalone NAST checker.
+pub(super) fn class_without_typing_env(ctx: &Ctx, c: &nast::Class_, out: &mut Errors) {
     class_with_lookups(ctx, c, out, None)
 }
 
 #[cfg(feature = "port")]
 /// `Nast_init_check.class_` in the class typing environment.
-pub(crate) fn class_with_env(env: &crate::typing_env_types::Env, c: &nast::Class_) {
+pub(crate) fn class_(env: &crate::typing_env_types::Env, c: &nast::Class_) {
     let lookups = TypingLookups {
         env: std::cell::RefCell::new(env.clone()),
         class_name: c.name.1.clone(),
