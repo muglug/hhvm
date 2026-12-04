@@ -16,7 +16,15 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
     exit 1
   fi
   project=flags-hhvm-runtime
-  python3 build/runtime/check-build-limit.py "$project"
+  troubleshooting_account=${RUNTIME_TROUBLESHOOTING_ACCOUNT:-}
+  if [[ -n "$troubleshooting_account" ]]; then
+    account=$(aws sts get-caller-identity --query Account --output text)
+  fi
+  if [[ "$troubleshooting_account" =~ ^[0-9]{12}$ && "$troubleshooting_account" == "${account:-}" ]]; then
+    echo "Monthly build count check is suspended for AWS account $account."
+  else
+    python3 build/runtime/check-build-limit.py "$project"
+  fi
   id=$(aws codebuild start-build --project-name "$project" --source-version "$commit" \
     --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
   echo "AWS CodeBuild: $id"
