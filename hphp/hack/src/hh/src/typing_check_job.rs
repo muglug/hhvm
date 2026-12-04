@@ -16,12 +16,6 @@
 //! - `handle_exn_as_error` catches the panics of `f` (the exceptions of the
 //!   OCaml) with `catch_unwind`, and raises the three it re-raises again with
 //!   the same payload.
-//! - `Nast_check.def ctx def` has no Rust function of that name:
-//!   `crate::nast_check` runs its checks with `check_program`, which collects
-//!   the diagnostics instead of adding them; [`nast_check_def`] runs it on the
-//!   one definition and adds what it collects. `check_program` also runs
-//!   `Nast_init_check` on a class, which the OCaml runs from `Typing_class`
-//!   (see `typing_class.rs`).
 //! - In the OCaml the NAST checks report with `Diagnostics.add_diagnostic`,
 //!   which is what applies the `HH_FIXME`s (keeping the fixmed errors when
 //!   `~drop_fixmed:false`, and recording the fixmes it applies). So the
@@ -35,7 +29,6 @@ use std::sync::Arc;
 use oxidized::aast;
 use oxidized::file_info;
 use oxidized::pos::Pos;
-use oxidized::scoured_comments::ScouredComments;
 use relative_path::RelativePath;
 
 use crate::ctx::Ctx;
@@ -52,25 +45,10 @@ use crate::typing_deps::DepgraphUnavailable;
 use crate::typing_toplevel;
 use crate::worker_cancel::WorkerShouldExit;
 
-/// `Nast_check.def ctx def`: the checks of `crate::nast_check` on a program
-/// of this one definition, whose diagnostics are added in the order they were
-/// found. No comments are given, so that the checks drop nothing:
-/// `add_diagnostic` applies the `HH_FIXME`s, as `Diagnostics.add_diagnostic`
-/// does in the OCaml.
+/// `Nast_check.def ctx def`
 fn nast_check_def(ctx: &Arc<Ctx>, def: nast::Def) -> nast::Def {
-    let program = nast::Program(vec![def]);
-    let mut diagnostics = vec![];
-    crate::nast_check::program_with_comments(
-        ctx,
-        &program,
-        &ScouredComments::default(),
-        &mut diagnostics,
-    );
-    for diagnostic in diagnostics {
-        diagnostics::add_diagnostic(diagnostic)
-    }
-    let nast::Program(mut defs) = program;
-    defs.pop().expect("the definition that was checked")
+    crate::nast_check::check_named_def(ctx, &def);
+    def
 }
 
 // ---------------------------------------------------------------------------

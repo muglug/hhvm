@@ -1916,6 +1916,15 @@ pub enum T {
         var_ty_pos: PosOrDecl,
         class_pos: PosOrDecl,
     },
+    StaticPropTypeThisInGenericClass {
+        pos: Pos,
+        var_ty_pos: PosOrDecl,
+        class_pos: PosOrDecl,
+    },
+    StaticPropTypeThisNotLsb {
+        pos: Pos,
+        class_pos: PosOrDecl,
+    },
     ContravariantThis {
         pos: Pos,
         class_name: String,

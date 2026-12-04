@@ -622,10 +622,6 @@ fn elaborate_for_typechecking<T: Transform>(env: &Env, node: &mut T) {
         // Validate use of `optional` in function type hints
         passes::validate_function_hint_optional_parameters::ValidateFunctionHintOptionalParametersPass,
 
-        // Reject `shape(..., T...)` typed open shapes unless tco_typed_open_shapes
-        // is enabled
-        passes::validate_typed_open_shape::ValidateTypedOpenShapePass,
-
         // Reject named variadic parameters in function type hints unless
         // tco_named_variadic_type is enabled
         passes::validate_named_variadic_type::ValidateNamedVariadicTypePass,

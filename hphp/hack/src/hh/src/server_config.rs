@@ -515,9 +515,6 @@ pub fn load_config(
     let experimental_features = config_experimental_stx_features(config)?;
     // The fields of the record, from the last to the first in the order of
     // their declaration in `Parser_options.t`.
-    let allow_single_statement_concurrent =
-        bool_opt(hhconfig::ALLOW_SINGLE_STATEMENT_CONCURRENT, config)
-            .unwrap_or(po_opt.allow_single_statement_concurrent);
     let expression_tree_shape_no_unwrap =
         bool_opt(hhconfig::EXPRESSION_TREE_SHAPE_NO_UNWRAP, config)
             .unwrap_or(po_opt.expression_tree_shape_no_unwrap);
@@ -539,14 +536,6 @@ pub fn load_config(
         bool_opt(hhconfig::DEREGISTER_PHP_STDLIB, config).unwrap_or(po_opt.deregister_php_stdlib);
     let keep_user_attributes =
         bool_opt(hhconfig::KEEP_USER_ATTRIBUTES, config).unwrap_or(po_opt.keep_user_attributes);
-    let check_duplicate_runtime_shape_keys =
-        bool_opt(hhconfig::CHECK_DUPLICATE_RUNTIME_SHAPE_KEYS, config)
-            .unwrap_or(po_opt.check_duplicate_runtime_shape_keys);
-    let include_const_shape_key_values =
-        bool_opt(hhconfig::INCLUDE_CONST_SHAPE_KEY_VALUES, config)
-            .unwrap_or(po_opt.include_const_shape_key_values);
-    let include_enum_member_values = bool_opt(hhconfig::INCLUDE_ENUM_MEMBER_VALUES, config)
-        .unwrap_or(po_opt.include_enum_member_values);
     let everything_sdt =
         bool_opt(hhconfig::EVERYTHING_SDT, config).unwrap_or(po_opt.everything_sdt);
     let auto_namespace_map =
@@ -587,9 +576,6 @@ pub fn load_config(
         interpret_soft_types_as_like_types,
         auto_namespace_map,
         everything_sdt,
-        include_enum_member_values,
-        include_const_shape_key_values,
-        check_duplicate_runtime_shape_keys,
         keep_user_attributes,
         deregister_php_stdlib,
         union_intersection_type_hints,
@@ -607,14 +593,11 @@ pub fn load_config(
         ignore_string_methods,
         enable_intrinsics_extension: po_opt.enable_intrinsics_extension,
         expression_tree_shape_no_unwrap,
-        allow_single_statement_concurrent,
     };
     // `Global_options.set ~po ?tco_language_feature_logging:(...) ... options`:
     // the arguments, from the last to the first in the order of the
     // parameters of `Global_options.set` (`?po ?tco_saved_state
     // ?po_disallow_toplevel_requires ... ?tco_tests_bypass_visibility_static_properties`).
-    let tco_xhp_attribute_reads_not_refined =
-        bool_opt(hhconfig::XHP_ATTRIBUTE_READS_NOT_REFINED, config);
     let tco_ban_memoize_erased_generic_return =
         bool_opt(hhconfig::BAN_MEMOIZE_ERASED_GENERIC_RETURN, config);
     let tco_missing_targs_as_fresh_generics =
@@ -696,12 +679,10 @@ pub fn load_config(
             .map(|l| l.iter().map(|s| utils::add_ns(s)).collect::<Vec<_>>());
     let tco_variadic_named_parameters = bool_opt(hhconfig::VARIADIC_NAMED_PARAMETERS, config);
     let tco_named_variadic_type = bool_opt(hhconfig::NAMED_VARIADIC_TYPE, config);
-    let tco_typed_open_shapes = bool_opt(hhconfig::TYPED_OPEN_SHAPES, config);
     let tco_skip_check_under_dynamic = bool_opt(hhconfig::SKIP_CHECK_UNDER_DYNAMIC, config);
     let tco_enable_no_auto_dynamic = bool_opt(hhconfig::ENABLE_NO_AUTO_DYNAMIC, config);
     let tco_pessimise_builtins = bool_opt(hhconfig::PESSIMISE_BUILTINS, config);
     let tco_typecheck_sample_rate = float_opt(hhconfig::TYPECHECK_SAMPLE_RATE, config);
-    let tco_check_duplicate_enum_values = bool_opt(hhconfig::CHECK_DUPLICATE_ENUM_VALUES, config);
     let tco_disallow_discarded_nullable_awaitables =
         bool_opt(hhconfig::DISALLOW_DISCARDED_NULLABLE_AWAITABLES, config);
     let symbol_write_sym_hash_out = bool_opt(hhconfig::SYMBOL_WRITE_SYM_HASH_OUT, config);
@@ -822,10 +803,6 @@ pub fn load_config(
         tco_disallow_discarded_nullable_awaitables,
     );
     setting(
-        &mut opts.tco_check_duplicate_enum_values,
-        tco_check_duplicate_enum_values,
-    );
-    setting(
         &mut opts.tco_typecheck_sample_rate,
         tco_typecheck_sample_rate,
     );
@@ -838,7 +815,6 @@ pub fn load_config(
         &mut opts.tco_skip_check_under_dynamic,
         tco_skip_check_under_dynamic,
     );
-    setting(&mut opts.tco_typed_open_shapes, tco_typed_open_shapes);
     setting(&mut opts.tco_named_variadic_type, tco_named_variadic_type);
     setting(
         &mut opts.tco_variadic_named_parameters,
@@ -971,8 +947,16 @@ pub fn load_config(
         tco_ban_memoize_erased_generic_return,
     );
     setting(
-        &mut opts.tco_xhp_attribute_reads_not_refined,
-        tco_xhp_attribute_reads_not_refined,
+        &mut opts.tco_ban_lsb_this_in_generic_classes,
+        bool_opt(hhconfig::BAN_LSB_THIS_IN_GENERIC_CLASSES, config),
+    );
+    setting(
+        &mut opts.tco_ban_this_in_non_lsb_static_shape_fields,
+        bool_opt(hhconfig::BAN_THIS_IN_NON_LSB_STATIC_SHAPE_FIELDS, config),
+    );
+    setting(
+        &mut opts.tco_ban_this_in_non_lsb_static_function_return_types,
+        bool_opt(hhconfig::BAN_THIS_IN_NON_LSB_STATIC_FUNCTION_RETURN_TYPES, config),
     );
     global_options_set_rest(&mut opts);
     Ok(opts)
@@ -1108,6 +1092,7 @@ pub fn load_with_dynamic_overrides(
                 local_config.disable_rust_provider_shallow_decl_invalidation;
             opts.tco_enable_annotation_agnostic_decl_diffing =
                 local_config.enable_annotation_agnostic_decl_diffing;
+            opts.tco_populate_old_decl_hashes = local_config.populate_old_decl_hashes;
             opts.tco_populate_member_heaps = local_config.populate_member_heaps;
             opts.tco_skip_hierarchy_checks = local_config.skip_hierarchy_checks;
             opts.tco_skip_tast_checks = local_config.skip_tast_checks;
@@ -1912,8 +1897,6 @@ constraint_method_call = true
 disable_physical_equality = true
 disallow_discarded_nullable_awaitables = true
 disallow_specialized_function_refs = true
-check_duplicate_enum_values = true
-include_enum_member_values = true
 disallow_toplevel_requires = true
 disallow_unresolved_type_variables = true
 dump_tast_hashes = true
@@ -1944,6 +1927,9 @@ package_allow_classconst_violations = false
 package_exclude_patterns = x, y
 permits_bypassing_visibility = P
 tests_bypass_visibility_static_properties = true
+ban_lsb_this_in_generic_classes = true
+ban_this_in_non_lsb_static_shape_fields = true
+ban_this_in_non_lsb_static_function_return_types = true
 pessimise_builtins = true
 populate_dead_unsafe_cast_heap = true
 profile_top_level_definitions = true
@@ -1955,7 +1941,6 @@ require_types_tco_require_types_class_consts = 1
 silence_errors_under_dynamic = true
 reject_promoted_property_redeclaration = true
 skip_check_under_dynamic = true
-typed_open_shapes = true
 named_variadic_type = true
 variadic_named_parameters = true
 strict_consistent_construct = true

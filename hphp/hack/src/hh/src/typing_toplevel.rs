@@ -17,17 +17,6 @@
 //!   custom_err_config)` is [`add_naming_error`]: the renderer of naming
 //!   errors of this crate (`crate::naming_phase_error`) does not take the custom
 //!   error configuration of the options (as in `typing_env`).
-//! - `Nast_check.program ctx nast` is `crate::nast_check::program`, which
-//!   collects the diagnostics instead of adding them. [`nast_check_program`] adds what
-//!   it collects. `program` also runs `Nast_init_check` on each class,
-//!   which the OCaml runs from `Typing_class` (see `typing_class.rs`). It is
-//!   run without comments, so that `add_diagnostic` is what applies the
-//!   `HH_FIXME`s (see `typing_check_job.rs`). `Nast_check.program` visits the
-//!   definitions in the order of the program (all of them with the checks of
-//!   `Nast_visitor`, then all of them with the stateful ones); the Rust checks
-//!   go through them by kind (functions, classes, typedefs, constants,
-//!   modules), each one with all the checks. Only the order in which the
-//!   errors are added differs.
 //! - `Aast.map_class_alias` (`[@@deriving map]`) is [`map_class_alias`].
 
 use std::sync::Arc;
@@ -40,7 +29,6 @@ use oxidized::file_info::NameType;
 use oxidized::naming_error::NamingError;
 use oxidized::naming_phase_error::NamingPhaseError;
 use oxidized::nast;
-use oxidized::scoured_comments::ScouredComments;
 
 use crate::counters;
 use crate::ctx::Ctx;
@@ -102,24 +90,6 @@ const RECURSIVE_CASE_TYPES: &str = "recursive_case_types";
 fn add_naming_error(err: NamingError, _custom_err_config: CustomErrorConfig) {
     let diagnostic = crate::naming_phase_error::to_user_diagnostic(NamingPhaseError::Naming(err));
     diagnostics::add_diagnostic(diagnostic);
-}
-
-/// `Nast_check.program ctx nast`: the checks of `crate::nast_check`, whose
-/// diagnostics are added in the order they were found. No comments are
-/// given, so that the checks drop nothing: `add_diagnostic` applies the
-/// `HH_FIXME`s (and `drop_fixmed`), as `Diagnostics.add_diagnostic` does in
-/// the OCaml.
-fn nast_check_program(ctx: &Arc<Ctx>, nast: &nast::Program) {
-    let mut diagnostics = vec![];
-    crate::nast_check::program_with_comments(
-        ctx,
-        nast,
-        &ScouredComments::default(),
-        &mut diagnostics,
-    );
-    for diagnostic in diagnostics {
-        diagnostics::add_diagnostic(diagnostic)
-    }
 }
 
 /// `Option.iter ~f:(Typing_error_utils.add_typing_error ~env)`
@@ -833,7 +803,7 @@ pub fn nast_to_tast(
         }
     };
     if do_tast_checks {
-        nast_check_program(ctx, nast)
+        crate::nast_check::check_named_program(ctx, nast)
     }
     let tast = tast_with_dynamic::collect(nast.0.iter().filter_map(convert_def).collect());
     let tast = tast_with_dynamic::map(aast::Program, tast);

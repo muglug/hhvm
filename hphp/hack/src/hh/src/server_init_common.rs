@@ -199,8 +199,8 @@ pub fn update_reverse_naming_table_from_env_and_get_duplicate_name_errors_with<R
 
 /// `validate_no_errors errors`: just a quick validation that there are no
 /// errors
-pub fn validate_no_errors(errors: &diagnostics::T) {
-    let witness_opt = diagnostics::fold_errors(None, errors, None, |path, error, _acc| {
+pub fn validate_no_errors(diagnostics: &diagnostics::T) {
+    let witness_opt = diagnostics::fold_errors(None, diagnostics, None, |path, error, _acc| {
         Some((path.clone(), error.clone()))
     });
     match witness_opt {
@@ -256,7 +256,7 @@ pub fn defer_or_do_type_check(
             env.prechecked_files,
             PrecheckedFilesStatus::PrecheckedFilesDisabled
         ));
-        let (errorl, t) = do_type_check_with(
+        let (new_diagnostics, t) = do_type_check_with(
             genv.local_config.enable_type_check_filter_files,
             files_to_check,
             t,
@@ -271,18 +271,18 @@ pub fn defer_or_do_type_check(
                     genv,
                     &env,
                 );
-                let typing_check_service::Result { diagnostics: errorl, .. } = typing_check_service::go(
+                let typing_check_service::Result { diagnostics: new_diagnostics, .. } = typing_check_service::go(
                     &ctx,
                     crate::telemetry::create(),
                     &files_to_check,
                     &check_info,
                     env.init_env.mergebase_warning_hashes.clone(),
                 );
-                errorl
+                new_diagnostics
             },
         );
         let env = Env {
-            diagnostics: diagnostics::merge(errorl, env.diagnostics),
+            diagnostics: diagnostics::merge(new_diagnostics, env.diagnostics),
             ..env
         };
         (env, t)

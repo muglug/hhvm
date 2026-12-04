@@ -6,7 +6,7 @@
 //! Port of `client/client_check_status.ml`. See `hh/PORTING.md`.
 //!
 //! - `Printf.printf` is `print!` on stdout (the same buffer as
-//!   `std::io::stdout()`, which `Server_error.print_error_list` is given);
+//!   `std::io::stdout()`, which `Server_error.print_diagnostics` is given);
 //!   `%!` flushes it. A failed write panics, as OCaml raises `Sys_error`,
 //!   except in the printing of [`go_streaming_on_fd`], which OCaml catches:
 //!   there a broken pipe is `Exit_with Client_broken_pipe`.
@@ -160,71 +160,52 @@ pub fn go(
 ) -> exit_status::T {
     let server_status::T {
         liveness,
-        error_list,
-        dropped_count,
+        diagnostics: server_status::Diagnostics { error_list: diagnostics, error_count, warning_count },
         last_recheck_stats,
         file_watcher_clock: _,
     } = status;
-    if !output_json && !output_jsonl && !error_list.is_empty() {
+    crate::server_local_config_qe::log_only_default_to_streaming_when_is_tty_exposure(
+        error_count + warning_count > 0,
+    );
+    if !output_json && !output_jsonl && !diagnostics.is_empty() {
         crate::server_local_config_qe::log_agent_error_format_exposure();
     }
     let stale_msg = is_stale_msg(liveness);
+    let passed = error_count == 0;
+    let visible_count = diagnostics.len() as isize;
+    let dropped_count = error_count + warning_count - visible_count;
+    let all_hidden = visible_count == 0 && dropped_count > 0;
     if output_jsonl {
         let error_format = diagnostics::format_or_default(error_format);
-        for e in &error_list {
+        for e in &diagnostics {
             crate::client_jsonl_printer::print_diagnostic(error_format, e);
         }
-        let (error_count, warning_count) = diagnostics::count_errors_and_warnings(&error_list);
-        let passed = error_count == 0;
         crate::client_jsonl_printer::print_summary(passed, error_count, warning_count);
-        if passed {
-            exit_status::T::NoError
-        } else {
-            exit_status::T::TypeError
-        }
+    } else if output_json || ((error_format.is_none() && !is_interactive || diagnostics.is_empty()) && !all_hidden) {
+        server_error::print_diagnostics(
+            &mut std::io::stdout(), stale_msg.as_deref(), output_json, error_format,
+            &diagnostics, passed, None, last_recheck_stats.as_ref(),
+        );
     } else {
-        let error_count = if output_json
-            || (error_format.is_none() && !is_interactive)
-            || error_list.is_empty()
-        {
-            server_error::print_error_list(
-                &mut std::io::stdout(),
-                stale_msg.as_deref(),
-                output_json,
-                error_format,
-                &error_list,
-                last_recheck_stats.as_ref(),
-            );
-            0
-        } else {
-            let error_format = diagnostics::format_or_default(error_format);
-            for e in &error_list {
-                print_diagnostic(error_format, e);
-            }
-            let (error_count, warning_count) =
-                diagnostics::count_errors_and_warnings(&error_list);
-            if let Some(msg) = diagnostics::format_summary(
-                error_format,
-                error_count,
-                warning_count,
-                Some(dropped_count),
-                max_errors,
-            ) {
-                printf(&msg)
-            }
-            // [stale_msg] ultimately comes from [Server_main.query_notifier], and says whether the check
-            // reflects data from a sync file watcher query, or just whatever has arrived asynchronously
-            // so far.
-            if let Some(msg) = &stale_msg {
-                printf(msg)
-            }
-            error_count
-        };
-        if error_count == 0 {
-            exit_status::T::NoError
-        } else {
-            exit_status::T::TypeError
+        let error_format = diagnostics::format_or_default(error_format);
+        for e in &diagnostics {
+            print_diagnostic(error_format, e);
         }
+        let summary_format = if all_hidden { Format::Context } else { error_format };
+        if let Some(msg) = diagnostics::format_summary(
+            summary_format,
+            error_count, warning_count, Some(dropped_count), max_errors.map(|n| n.max(0)),
+        ) {
+            printf(&msg);
+        }
+        if let Some(msg) = stale_msg {
+            printf(&msg);
+        }
+    }
+    if passed || (output_json && !output_jsonl) {
+        exit_status::T::NoError
+    } else {
+        exit_status::T::TypeError
     }
 }
 
@@ -451,10 +432,10 @@ pub fn go_streaming_on_fd(
     progress_callback: &ProgressCallback,
 ) -> Result<(exit_status::T, telemetry::T), Exn> {
     let inode = crate::sys_utils::show_inode(&fd);
-    let errors_stream = server_progress_lwt::watch_errors_file(pid, errors_reader(fd));
+    let diagnostics_stream = server_progress_lwt::watch_errors_file(pid, errors_reader(fd));
     go_streaming_on_fd_inner(
         &inode,
-        errors_stream,
+        diagnostics_stream,
         args,
         error_filter,
         partial_telemetry_ref,
@@ -463,11 +444,11 @@ pub fn go_streaming_on_fd(
     )
 }
 
-/// The rest of [`go_streaming_on_fd`], once `errors_stream` watches the
+/// The rest of [`go_streaming_on_fd`], once `diagnostics_stream` watches the
 /// file whose `Sys_utils.show_inode` is `inode`.
 fn go_streaming_on_fd_inner(
     inode: &str,
-    errors_stream: std::sync::mpsc::Receiver<Result<ReadResult, WatchError>>,
+    diagnostics_stream: std::sync::mpsc::Receiver<Result<ReadResult, WatchError>>,
     args: &client_env::ClientCheckEnv,
     error_filter: &filter_diagnostics::filter::T,
     partial_telemetry_ref: &PartialTelemetryRef,
@@ -540,7 +521,7 @@ fn go_streaming_on_fd_inner(
     let mut next_progress: Option<std::time::Instant> = None;
     let end_sentinel = loop {
         let item = match next_progress {
-            None => match errors_stream.try_recv() {
+            None => match diagnostics_stream.try_recv() {
                 Ok(item) => Some(item),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
                     show_progress(&mut latest_progress);
@@ -552,7 +533,7 @@ fn go_streaming_on_fd_inner(
             },
             Some(next) => {
                 let timeout = next.saturating_duration_since(std::time::Instant::now());
-                match errors_stream.recv_timeout(timeout) {
+                match diagnostics_stream.recv_timeout(timeout) {
                     Ok(item) => Some(item),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         show_progress(&mut latest_progress);
@@ -565,7 +546,7 @@ fn go_streaming_on_fd_inner(
         };
         match item {
             None => {
-                // The contract of [errors_stream] (from [Server_progress_lwt.watch_errors_file]) is
+                // The contract of [diagnostics_stream] (from [Server_progress_lwt.watch_errors_file]) is
                 // that it will always have a single [Some error] item as its last item, before the
                 // stream is closed and hence subsequent [Lwt_stream.get] return [None].
                 // If we're here, it means that contract has been violated.
@@ -584,17 +565,17 @@ fn go_streaming_on_fd_inner(
                     );
                 }
                 ErrorsFileItem::Errors {
-                    errors,
+                    errors: diagnostics_map,
                     timestamp: _,
                 } => {
                     first_error_time = first_error_time.or(Some(ocaml_unix::gettimeofday()));
                     // We'll clear the spinner, print diagnostics to stdout, flush stdout, and restore the spinner
                     progress_callback(None);
                     let diagnostics: relative_path::map::T<Vec<(FinalizedDiagnostic, isize)>> =
-                        errors
+                        diagnostics_map
                             .into_iter()
-                            .map(|(path, errors)| {
-                                (path, filter_diagnostics::filter_with_hash(error_filter, errors))
+                            .map(|(path, diagnostics)| {
+                                (path, filter_diagnostics::filter_with_hash(error_filter, diagnostics))
                             })
                             .collect();
                     diagnostics_info = diagnostics_info::accumulate(diagnostics_info, &diagnostics);
@@ -649,6 +630,9 @@ fn go_streaming_on_fd_inner(
 
     match end_sentinel {
         EndSentinel::Completed(CompletionReason::Complete(telemetry)) => {
+            crate::server_local_config_qe::log_only_default_to_streaming_when_is_tty_exposure(
+                error_count + warning_count > 0,
+            );
             // complete either because the server completed, or we truncated early
             if output_jsonl {
                 let passed = error_count == 0;

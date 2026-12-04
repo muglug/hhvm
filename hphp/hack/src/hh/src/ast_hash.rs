@@ -1195,23 +1195,6 @@ pub mod aast_defs {
             aast_defs::hash_fold_stmt_match_arm(h, x1);
         }
     }
-    /// `hash_fold_shape_expr_field`
-    pub fn hash_fold_shape_expr_field<Ex, En>(
-        h: &mut H<Ex, En>,
-        x: &oxidized::aast_defs::ShapeExprField<Ex, En>,
-    ) {
-        match x {
-            oxidized::aast_defs::ShapeExprField::SFField(a1, a2) => {
-                fold_int(&mut h.s, 0);
-                ast_defs::hash_fold_shape_field_name(h, a1);
-                aast_defs::hash_fold_expr(h, a2);
-            }
-            oxidized::aast_defs::ShapeExprField::SFSplat(a3) => {
-                fold_int(&mut h.s, 1);
-                aast_defs::hash_fold_expr(h, a3);
-            }
-        }
-    }
     /// `hash_fold_stmt_match_arm`
     pub fn hash_fold_stmt_match_arm<Ex, En>(
         h: &mut H<Ex, En>,
@@ -1471,6 +1454,23 @@ pub mod aast_defs {
         }
         aast_defs::hash_fold_expr(h, &x.spliced_expr);
     }
+    /// `hash_fold_shape_expr_field`
+    pub fn hash_fold_shape_expr_field<Ex, En>(
+        h: &mut H<Ex, En>,
+        x: &oxidized::aast_defs::ShapeExprField<Ex, En>,
+    ) {
+        match x {
+            oxidized::aast_defs::ShapeExprField::SFField(a1, a2) => {
+                fold_int(&mut h.s, 0);
+                ast_defs::hash_fold_shape_field_name(h, a1);
+                aast_defs::hash_fold_expr(h, a2);
+            }
+            oxidized::aast_defs::ShapeExprField::SFSplat(a3) => {
+                fold_int(&mut h.s, 1);
+                aast_defs::hash_fold_expr(h, a3);
+            }
+        }
+    }
     /// `hash_fold_expr_`
     pub fn hash_fold_expr_<Ex, En>(h: &mut H<Ex, En>, x: &oxidized::aast_defs::Expr_<Ex, En>) {
         match x {
@@ -1490,48 +1490,48 @@ pub mod aast_defs {
                     aast_defs::hash_fold_shape_expr_field(h, x2);
                 }
             }
-            oxidized::aast_defs::Expr_::ValCollection(b8) => {
-                let (a5, a6, a7) = &**b8;
+            oxidized::aast_defs::Expr_::ValCollection(b6) => {
+                let (a3, a4, a5) = &**b6;
                 fold_int(&mut h.s, 4);
                 {
-                    let (a9, a10) = a5;
-                    aast_defs::hash_fold_pos(h, a9);
-                    aast_defs::hash_fold_vc_kind(h, a10);
+                    let (a7, a8) = a3;
+                    aast_defs::hash_fold_pos(h, a7);
+                    aast_defs::hash_fold_vc_kind(h, a8);
                 }
-                match a6 {
+                match a4 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x11) => {
+                    Some(x9) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_targ(h, x11);
+                        aast_defs::hash_fold_targ(h, x9);
                     }
                 }
-                fold_int(&mut h.s, (a7).len() as i64);
-                for x12 in (a7).iter() {
-                    aast_defs::hash_fold_expr(h, x12);
+                fold_int(&mut h.s, (a5).len() as i64);
+                for x10 in (a5).iter() {
+                    aast_defs::hash_fold_expr(h, x10);
                 }
             }
-            oxidized::aast_defs::Expr_::KeyValCollection(b16) => {
-                let (a13, a14, a15) = &**b16;
+            oxidized::aast_defs::Expr_::KeyValCollection(b14) => {
+                let (a11, a12, a13) = &**b14;
                 fold_int(&mut h.s, 5);
                 {
-                    let (a17, a18) = a13;
-                    aast_defs::hash_fold_pos(h, a17);
-                    aast_defs::hash_fold_kvc_kind(h, a18);
+                    let (a15, a16) = a11;
+                    aast_defs::hash_fold_pos(h, a15);
+                    aast_defs::hash_fold_kvc_kind(h, a16);
                 }
-                match a14 {
+                match a12 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x19) => {
+                    Some(x17) => {
                         fold_int(&mut h.s, 1);
                         {
-                            let (a20, a21) = x19;
-                            aast_defs::hash_fold_targ(h, a20);
-                            aast_defs::hash_fold_targ(h, a21);
+                            let (a18, a19) = x17;
+                            aast_defs::hash_fold_targ(h, a18);
+                            aast_defs::hash_fold_targ(h, a19);
                         }
                     }
                 }
-                fold_int(&mut h.s, (a15).len() as i64);
-                for x22 in (a15).iter() {
-                    aast_defs::hash_fold_field(h, x22);
+                fold_int(&mut h.s, (a13).len() as i64);
+                for x20 in (a13).iter() {
+                    aast_defs::hash_fold_field(h, x20);
                 }
             }
             oxidized::aast_defs::Expr_::This => {
@@ -1540,342 +1540,342 @@ pub mod aast_defs {
             oxidized::aast_defs::Expr_::Omitted => {
                 fold_int(&mut h.s, 7);
             }
-            oxidized::aast_defs::Expr_::Invalid(a23) => {
+            oxidized::aast_defs::Expr_::Invalid(a21) => {
                 fold_int(&mut h.s, 8);
-                match &**(a23) {
+                match &**(a21) {
                     None => fold_int(&mut h.s, 0),
-                    Some(x24) => {
+                    Some(x22) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_expr(h, x24);
+                        aast_defs::hash_fold_expr(h, x22);
                     }
                 }
             }
-            oxidized::aast_defs::Expr_::Id(a25) => {
+            oxidized::aast_defs::Expr_::Id(a23) => {
                 fold_int(&mut h.s, 9);
-                aast_defs::hash_fold_sid(h, &**(a25));
+                aast_defs::hash_fold_sid(h, &**(a23));
             }
-            oxidized::aast_defs::Expr_::Lvar(a26) => {
+            oxidized::aast_defs::Expr_::Lvar(a24) => {
                 fold_int(&mut h.s, 10);
-                aast_defs::hash_fold_lid(h, &**(a26));
+                aast_defs::hash_fold_lid(h, &**(a24));
             }
-            oxidized::aast_defs::Expr_::Dollardollar(a27) => {
+            oxidized::aast_defs::Expr_::Dollardollar(a25) => {
                 fold_int(&mut h.s, 11);
-                aast_defs::hash_fold_lid(h, &**(a27));
+                aast_defs::hash_fold_lid(h, &**(a25));
             }
-            oxidized::aast_defs::Expr_::Clone(a28) => {
+            oxidized::aast_defs::Expr_::Clone(a26) => {
                 fold_int(&mut h.s, 12);
-                aast_defs::hash_fold_expr(h, &**(a28));
+                aast_defs::hash_fold_expr(h, &**(a26));
             }
-            oxidized::aast_defs::Expr_::ArrayGet(b31) => {
-                let (a29, a30) = &**b31;
+            oxidized::aast_defs::Expr_::ArrayGet(b29) => {
+                let (a27, a28) = &**b29;
                 fold_int(&mut h.s, 13);
-                aast_defs::hash_fold_expr(h, a29);
-                match a30 {
+                aast_defs::hash_fold_expr(h, a27);
+                match a28 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x32) => {
+                    Some(x30) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_expr(h, x32);
+                        aast_defs::hash_fold_expr(h, x30);
                     }
                 }
             }
-            oxidized::aast_defs::Expr_::ObjGet(b37) => {
-                let (a33, a34, a35, a36) = &**b37;
+            oxidized::aast_defs::Expr_::ObjGet(b35) => {
+                let (a31, a32, a33, a34) = &**b35;
                 fold_int(&mut h.s, 14);
-                aast_defs::hash_fold_expr(h, a33);
-                aast_defs::hash_fold_expr(h, a34);
-                aast_defs::hash_fold_operator_null_flavor(h, a35);
-                aast_defs::hash_fold_prop_or_method(h, a36);
+                aast_defs::hash_fold_expr(h, a31);
+                aast_defs::hash_fold_expr(h, a32);
+                aast_defs::hash_fold_operator_null_flavor(h, a33);
+                aast_defs::hash_fold_prop_or_method(h, a34);
             }
-            oxidized::aast_defs::Expr_::ClassGet(b41) => {
-                let (a38, a39, a40) = &**b41;
+            oxidized::aast_defs::Expr_::ClassGet(b39) => {
+                let (a36, a37, a38) = &**b39;
                 fold_int(&mut h.s, 15);
-                aast_defs::hash_fold_class_id(h, a38);
-                aast_defs::hash_fold_pstring(h, a39);
-                aast_defs::hash_fold_prop_or_method(h, a40);
+                aast_defs::hash_fold_class_id(h, a36);
+                aast_defs::hash_fold_pstring(h, a37);
+                aast_defs::hash_fold_prop_or_method(h, a38);
             }
-            oxidized::aast_defs::Expr_::ClassConst(b44) => {
-                let (a42, a43) = &**b44;
+            oxidized::aast_defs::Expr_::ClassConst(b42) => {
+                let (a40, a41) = &**b42;
                 fold_int(&mut h.s, 16);
-                aast_defs::hash_fold_class_id(h, a42);
-                aast_defs::hash_fold_pstring(h, a43);
+                aast_defs::hash_fold_class_id(h, a40);
+                aast_defs::hash_fold_pstring(h, a41);
             }
-            oxidized::aast_defs::Expr_::Call(a45) => {
+            oxidized::aast_defs::Expr_::Call(a43) => {
                 fold_int(&mut h.s, 17);
-                aast_defs::hash_fold_call_expr(h, &**(a45));
+                aast_defs::hash_fold_call_expr(h, &**(a43));
             }
-            oxidized::aast_defs::Expr_::FunctionPointer(b49) => {
-                let (a46, a47, a48) = &**b49;
+            oxidized::aast_defs::Expr_::FunctionPointer(b47) => {
+                let (a44, a45, a46) = &**b47;
                 fold_int(&mut h.s, 18);
-                aast_defs::hash_fold_function_ptr_id(h, a46);
-                fold_int(&mut h.s, (a47).len() as i64);
-                for x50 in (a47).iter() {
-                    aast_defs::hash_fold_targ(h, x50);
+                aast_defs::hash_fold_function_ptr_id(h, a44);
+                fold_int(&mut h.s, (a45).len() as i64);
+                for x48 in (a45).iter() {
+                    aast_defs::hash_fold_targ(h, x48);
                 }
-                aast_defs::hash_fold_function_pointer_source(h, a48);
+                aast_defs::hash_fold_function_pointer_source(h, a46);
             }
-            oxidized::aast_defs::Expr_::Int(a51) => {
+            oxidized::aast_defs::Expr_::Int(a49) => {
                 fold_int(&mut h.s, 19);
-                fold_bytes(&mut h.s, a51);
+                fold_bytes(&mut h.s, a49);
             }
-            oxidized::aast_defs::Expr_::Float(a52) => {
+            oxidized::aast_defs::Expr_::Float(a50) => {
                 fold_int(&mut h.s, 20);
-                fold_bytes(&mut h.s, a52);
+                fold_bytes(&mut h.s, a50);
             }
-            oxidized::aast_defs::Expr_::String(a53) => {
+            oxidized::aast_defs::Expr_::String(a51) => {
                 fold_int(&mut h.s, 21);
-                aast_defs::hash_fold_byte_string(h, a53);
+                aast_defs::hash_fold_byte_string(h, a51);
             }
-            oxidized::aast_defs::Expr_::String2(a54) => {
+            oxidized::aast_defs::Expr_::String2(a52) => {
                 fold_int(&mut h.s, 22);
-                fold_int(&mut h.s, (a54).len() as i64);
-                for x55 in (a54).iter() {
-                    aast_defs::hash_fold_expr(h, x55);
+                fold_int(&mut h.s, (a52).len() as i64);
+                for x53 in (a52).iter() {
+                    aast_defs::hash_fold_expr(h, x53);
                 }
             }
-            oxidized::aast_defs::Expr_::PrefixedString(b58) => {
-                let (a56, a57) = &**b58;
+            oxidized::aast_defs::Expr_::PrefixedString(b56) => {
+                let (a54, a55) = &**b56;
                 fold_int(&mut h.s, 23);
-                fold_bytes(&mut h.s, a56);
-                aast_defs::hash_fold_expr(h, a57);
+                fold_bytes(&mut h.s, a54);
+                aast_defs::hash_fold_expr(h, a55);
             }
-            oxidized::aast_defs::Expr_::Yield(a59) => {
+            oxidized::aast_defs::Expr_::Yield(a57) => {
                 fold_int(&mut h.s, 24);
-                aast_defs::hash_fold_afield(h, &**(a59));
+                aast_defs::hash_fold_afield(h, &**(a57));
             }
-            oxidized::aast_defs::Expr_::Await(a60) => {
+            oxidized::aast_defs::Expr_::Await(a58) => {
                 fold_int(&mut h.s, 25);
+                aast_defs::hash_fold_expr(h, &**(a58));
+            }
+            oxidized::aast_defs::Expr_::Delay(a59) => {
+                fold_int(&mut h.s, 26);
+                aast_defs::hash_fold_expr(h, &**(a59));
+            }
+            oxidized::aast_defs::Expr_::ReadonlyExpr(a60) => {
+                fold_int(&mut h.s, 27);
                 aast_defs::hash_fold_expr(h, &**(a60));
             }
-            oxidized::aast_defs::Expr_::Delay(a61) => {
-                fold_int(&mut h.s, 26);
-                aast_defs::hash_fold_expr(h, &**(a61));
-            }
-            oxidized::aast_defs::Expr_::ReadonlyExpr(a62) => {
-                fold_int(&mut h.s, 27);
-                aast_defs::hash_fold_expr(h, &**(a62));
-            }
-            oxidized::aast_defs::Expr_::Tuple(a63) => {
+            oxidized::aast_defs::Expr_::Tuple(a61) => {
                 fold_int(&mut h.s, 28);
+                fold_int(&mut h.s, (a61).len() as i64);
+                for x62 in (a61).iter() {
+                    aast_defs::hash_fold_expr(h, x62);
+                }
+            }
+            oxidized::aast_defs::Expr_::List(a63) => {
+                fold_int(&mut h.s, 29);
                 fold_int(&mut h.s, (a63).len() as i64);
                 for x64 in (a63).iter() {
                     aast_defs::hash_fold_expr(h, x64);
                 }
             }
-            oxidized::aast_defs::Expr_::List(a65) => {
-                fold_int(&mut h.s, 29);
-                fold_int(&mut h.s, (a65).len() as i64);
-                for x66 in (a65).iter() {
-                    aast_defs::hash_fold_expr(h, x66);
-                }
-            }
-            oxidized::aast_defs::Expr_::DestructureShape(a67) => {
+            oxidized::aast_defs::Expr_::DestructureShape(a65) => {
                 fold_int(&mut h.s, 30);
-                aast_defs::hash_fold_destructure_shape(h, &**(a67));
+                aast_defs::hash_fold_destructure_shape(h, &**(a65));
             }
-            oxidized::aast_defs::Expr_::DestructureTuple(a68) => {
+            oxidized::aast_defs::Expr_::DestructureTuple(a66) => {
                 fold_int(&mut h.s, 31);
-                aast_defs::hash_fold_destructure_tuple(h, &**(a68));
+                aast_defs::hash_fold_destructure_tuple(h, &**(a66));
             }
-            oxidized::aast_defs::Expr_::Cast(b71) => {
-                let (a69, a70) = &**b71;
+            oxidized::aast_defs::Expr_::Cast(b69) => {
+                let (a67, a68) = &**b69;
                 fold_int(&mut h.s, 32);
-                aast_defs::hash_fold_hint(h, a69);
-                aast_defs::hash_fold_expr(h, a70);
+                aast_defs::hash_fold_hint(h, a67);
+                aast_defs::hash_fold_expr(h, a68);
             }
-            oxidized::aast_defs::Expr_::Unop(b74) => {
-                let (a72, a73) = &**b74;
+            oxidized::aast_defs::Expr_::Unop(b72) => {
+                let (a70, a71) = &**b72;
                 fold_int(&mut h.s, 33);
-                ast_defs::hash_fold_uop(h, a72);
-                aast_defs::hash_fold_expr(h, a73);
+                ast_defs::hash_fold_uop(h, a70);
+                aast_defs::hash_fold_expr(h, a71);
             }
-            oxidized::aast_defs::Expr_::Binop(a75) => {
+            oxidized::aast_defs::Expr_::Binop(a73) => {
                 fold_int(&mut h.s, 34);
-                aast_defs::hash_fold_binop(h, &**(a75));
+                aast_defs::hash_fold_binop(h, &**(a73));
             }
-            oxidized::aast_defs::Expr_::Assign(b79) => {
-                let (a76, a77, a78) = &**b79;
+            oxidized::aast_defs::Expr_::Assign(b77) => {
+                let (a74, a75, a76) = &**b77;
                 fold_int(&mut h.s, 35);
+                aast_defs::hash_fold_expr(h, a74);
+                match a75 {
+                    None => fold_int(&mut h.s, 0),
+                    Some(x78) => {
+                        fold_int(&mut h.s, 1);
+                        ast_defs::hash_fold_bop(h, x78);
+                    }
+                }
                 aast_defs::hash_fold_expr(h, a76);
-                match a77 {
-                    None => fold_int(&mut h.s, 0),
-                    Some(x80) => {
-                        fold_int(&mut h.s, 1);
-                        ast_defs::hash_fold_bop(h, x80);
-                    }
-                }
-                aast_defs::hash_fold_expr(h, a78);
             }
-            oxidized::aast_defs::Expr_::Pipe(b85) => {
-                let (a81, a82, a83, a84) = &**b85;
+            oxidized::aast_defs::Expr_::Pipe(b83) => {
+                let (a79, a80, a81, a82) = &**b83;
                 fold_int(&mut h.s, 36);
-                aast_defs::hash_fold_lid(h, a81);
-                aast_defs::hash_fold_expr(h, a82);
-                aast_defs::hash_fold_expr(h, a83);
-                aast_defs::hash_fold_operator_null_flavor(h, a84);
+                aast_defs::hash_fold_lid(h, a79);
+                aast_defs::hash_fold_expr(h, a80);
+                aast_defs::hash_fold_expr(h, a81);
+                aast_defs::hash_fold_operator_null_flavor(h, a82);
             }
-            oxidized::aast_defs::Expr_::Eif(b89) => {
-                let (a86, a87, a88) = &**b89;
+            oxidized::aast_defs::Expr_::Eif(b87) => {
+                let (a84, a85, a86) = &**b87;
                 fold_int(&mut h.s, 37);
-                aast_defs::hash_fold_expr(h, a86);
-                match a87 {
+                aast_defs::hash_fold_expr(h, a84);
+                match a85 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x90) => {
+                    Some(x88) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_expr(h, x90);
+                        aast_defs::hash_fold_expr(h, x88);
                     }
                 }
-                aast_defs::hash_fold_expr(h, a88);
+                aast_defs::hash_fold_expr(h, a86);
             }
-            oxidized::aast_defs::Expr_::Is(b93) => {
-                let (a91, a92) = &**b93;
+            oxidized::aast_defs::Expr_::Is(b91) => {
+                let (a89, a90) = &**b91;
                 fold_int(&mut h.s, 38);
-                aast_defs::hash_fold_expr(h, a91);
-                aast_defs::hash_fold_hint(h, a92);
+                aast_defs::hash_fold_expr(h, a89);
+                aast_defs::hash_fold_hint(h, a90);
             }
-            oxidized::aast_defs::Expr_::As(a94) => {
+            oxidized::aast_defs::Expr_::As(a92) => {
                 fold_int(&mut h.s, 39);
-                aast_defs::hash_fold_as_(h, &**(a94));
+                aast_defs::hash_fold_as_(h, &**(a92));
             }
-            oxidized::aast_defs::Expr_::New(b103) => {
-                let (a98, a99, a100, a101, a102) = &**b103;
+            oxidized::aast_defs::Expr_::New(b98) => {
+                let (a93, a94, a95, a96, a97) = &**b98;
                 fold_int(&mut h.s, 40);
-                aast_defs::hash_fold_class_id(h, a98);
-                fold_int(&mut h.s, (a99).len() as i64);
-                for x104 in (a99).iter() {
-                    aast_defs::hash_fold_targ(h, x104);
+                aast_defs::hash_fold_class_id(h, a93);
+                fold_int(&mut h.s, (a94).len() as i64);
+                for x99 in (a94).iter() {
+                    aast_defs::hash_fold_targ(h, x99);
                 }
-                fold_int(&mut h.s, (a100).len() as i64);
-                for x105 in (a100).iter() {
-                    aast_defs::hash_fold_argument(h, x105);
+                fold_int(&mut h.s, (a95).len() as i64);
+                for x100 in (a95).iter() {
+                    aast_defs::hash_fold_argument(h, x100);
                 }
-                match a101 {
+                match a96 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x106) => {
+                    Some(x101) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_expr(h, x106);
+                        aast_defs::hash_fold_expr(h, x101);
                     }
                 }
                 {
                     let f = h.ex;
-                    f(h, a102);
+                    f(h, a97);
                 }
             }
-            oxidized::aast_defs::Expr_::Efun(a107) => {
+            oxidized::aast_defs::Expr_::Efun(a102) => {
                 fold_int(&mut h.s, 41);
-                aast_defs::hash_fold_efun(h, &**(a107));
+                aast_defs::hash_fold_efun(h, &**(a102));
             }
-            oxidized::aast_defs::Expr_::Lfun(b110) => {
-                let (a108, a109) = &**b110;
+            oxidized::aast_defs::Expr_::Lfun(b105) => {
+                let (a103, a104) = &**b105;
                 fold_int(&mut h.s, 42);
-                aast_defs::hash_fold_fun_(h, a108);
-                fold_int(&mut h.s, (a109).len() as i64);
-                for x111 in (a109).iter() {
-                    aast_defs::hash_fold_capture_lid(h, x111);
+                aast_defs::hash_fold_fun_(h, a103);
+                fold_int(&mut h.s, (a104).len() as i64);
+                for x106 in (a104).iter() {
+                    aast_defs::hash_fold_capture_lid(h, x106);
                 }
             }
-            oxidized::aast_defs::Expr_::Xml(b115) => {
-                let (a112, a113, a114) = &**b115;
+            oxidized::aast_defs::Expr_::Xml(b110) => {
+                let (a107, a108, a109) = &**b110;
                 fold_int(&mut h.s, 43);
-                aast_defs::hash_fold_class_name(h, a112);
-                fold_int(&mut h.s, (a113).len() as i64);
-                for x116 in (a113).iter() {
-                    aast_defs::hash_fold_xhp_attribute(h, x116);
+                aast_defs::hash_fold_class_name(h, a107);
+                fold_int(&mut h.s, (a108).len() as i64);
+                for x111 in (a108).iter() {
+                    aast_defs::hash_fold_xhp_attribute(h, x111);
                 }
-                fold_int(&mut h.s, (a114).len() as i64);
-                for x117 in (a114).iter() {
-                    aast_defs::hash_fold_expr(h, x117);
+                fold_int(&mut h.s, (a109).len() as i64);
+                for x112 in (a109).iter() {
+                    aast_defs::hash_fold_expr(h, x112);
                 }
             }
-            oxidized::aast_defs::Expr_::Import(b120) => {
-                let (a118, a119) = &**b120;
+            oxidized::aast_defs::Expr_::Import(b115) => {
+                let (a113, a114) = &**b115;
                 fold_int(&mut h.s, 44);
-                aast_defs::hash_fold_import_flavor(h, a118);
-                aast_defs::hash_fold_expr(h, a119);
+                aast_defs::hash_fold_import_flavor(h, a113);
+                aast_defs::hash_fold_expr(h, a114);
             }
-            oxidized::aast_defs::Expr_::Collection(b124) => {
-                let (a121, a122, a123) = &**b124;
+            oxidized::aast_defs::Expr_::Collection(b119) => {
+                let (a116, a117, a118) = &**b119;
                 fold_int(&mut h.s, 45);
-                aast_defs::hash_fold_class_name(h, a121);
-                match a122 {
+                aast_defs::hash_fold_class_name(h, a116);
+                match a117 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x125) => {
+                    Some(x120) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_collection_targ(h, x125);
+                        aast_defs::hash_fold_collection_targ(h, x120);
                     }
                 }
-                fold_int(&mut h.s, (a123).len() as i64);
-                for x126 in (a123).iter() {
-                    aast_defs::hash_fold_afield(h, x126);
+                fold_int(&mut h.s, (a118).len() as i64);
+                for x121 in (a118).iter() {
+                    aast_defs::hash_fold_afield(h, x121);
                 }
             }
-            oxidized::aast_defs::Expr_::ExpressionTree(a127) => {
+            oxidized::aast_defs::Expr_::ExpressionTree(a122) => {
                 fold_int(&mut h.s, 46);
-                aast_defs::hash_fold_expression_tree(h, &**(a127));
+                aast_defs::hash_fold_expression_tree(h, &**(a122));
             }
-            oxidized::aast_defs::Expr_::Lplaceholder(a128) => {
+            oxidized::aast_defs::Expr_::Lplaceholder(a123) => {
                 fold_int(&mut h.s, 47);
-                aast_defs::hash_fold_pos(h, &**(a128));
+                aast_defs::hash_fold_pos(h, &**(a123));
             }
-            oxidized::aast_defs::Expr_::MethodCaller(b131) => {
-                let (a129, a130) = &**b131;
+            oxidized::aast_defs::Expr_::MethodCaller(b126) => {
+                let (a124, a125) = &**b126;
                 fold_int(&mut h.s, 48);
-                aast_defs::hash_fold_class_name(h, a129);
-                aast_defs::hash_fold_pstring(h, a130);
+                aast_defs::hash_fold_class_name(h, a124);
+                aast_defs::hash_fold_pstring(h, a125);
             }
-            oxidized::aast_defs::Expr_::Pair(b135) => {
-                let (a132, a133, a134) = &**b135;
+            oxidized::aast_defs::Expr_::Pair(b130) => {
+                let (a127, a128, a129) = &**b130;
                 fold_int(&mut h.s, 49);
-                match a132 {
+                match a127 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x136) => {
+                    Some(x131) => {
                         fold_int(&mut h.s, 1);
                         {
-                            let (a137, a138) = x136;
-                            aast_defs::hash_fold_targ(h, a137);
-                            aast_defs::hash_fold_targ(h, a138);
+                            let (a132, a133) = x131;
+                            aast_defs::hash_fold_targ(h, a132);
+                            aast_defs::hash_fold_targ(h, a133);
                         }
                     }
                 }
-                aast_defs::hash_fold_expr(h, a133);
-                aast_defs::hash_fold_expr(h, a134);
+                aast_defs::hash_fold_expr(h, a128);
+                aast_defs::hash_fold_expr(h, a129);
             }
-            oxidized::aast_defs::Expr_::ETSplice(a139) => {
+            oxidized::aast_defs::Expr_::ETSplice(a134) => {
                 fold_int(&mut h.s, 50);
-                aast_defs::hash_fold_et_splice(h, &**(a139));
+                aast_defs::hash_fold_et_splice(h, &**(a134));
             }
-            oxidized::aast_defs::Expr_::EnumClassLabel(b142) => {
-                let (a140, a141) = &**b142;
+            oxidized::aast_defs::Expr_::EnumClassLabel(b137) => {
+                let (a135, a136) = &**b137;
                 fold_int(&mut h.s, 51);
-                match a140 {
+                match a135 {
                     None => fold_int(&mut h.s, 0),
-                    Some(x143) => {
+                    Some(x138) => {
                         fold_int(&mut h.s, 1);
-                        aast_defs::hash_fold_class_name(h, x143);
+                        aast_defs::hash_fold_class_name(h, x138);
                     }
                 }
-                fold_bytes(&mut h.s, a141);
+                fold_bytes(&mut h.s, a136);
             }
-            oxidized::aast_defs::Expr_::Hole(b148) => {
-                let (a144, a145, a146, a147) = &**b148;
+            oxidized::aast_defs::Expr_::Hole(b143) => {
+                let (a139, a140, a141, a142) = &**b143;
                 fold_int(&mut h.s, 52);
-                aast_defs::hash_fold_expr(h, a144);
+                aast_defs::hash_fold_expr(h, a139);
                 {
                     let f = h.ex;
-                    f(h, a145);
+                    f(h, a140);
                 }
                 {
                     let f = h.ex;
-                    f(h, a146);
+                    f(h, a141);
                 }
-                aast_defs::hash_fold_hole_source(h, a147);
+                aast_defs::hash_fold_hole_source(h, a142);
             }
-            oxidized::aast_defs::Expr_::Package(a149) => {
+            oxidized::aast_defs::Expr_::Package(a144) => {
                 fold_int(&mut h.s, 53);
-                aast_defs::hash_fold_sid(h, &**(a149));
+                aast_defs::hash_fold_sid(h, &**(a144));
             }
-            oxidized::aast_defs::Expr_::Nameof(a150) => {
+            oxidized::aast_defs::Expr_::Nameof(a145) => {
                 fold_int(&mut h.s, 54);
-                aast_defs::hash_fold_class_id(h, &**(a150));
+                aast_defs::hash_fold_class_id(h, &**(a145));
             }
         }
     }

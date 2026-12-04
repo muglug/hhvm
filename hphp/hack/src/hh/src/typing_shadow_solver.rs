@@ -38,6 +38,7 @@ use crate::typing_defs_core::TypeOrigin;
 use crate::typing_defs_core::get_node;
 use crate::typing_defs_core::get_reason;
 use crate::typing_defs_core::mk;
+use crate::typing_defs_core::t_shape_field;
 use crate::typing_defs_core::t_shape_map::TShapeField;
 use crate::typing_defs_core::t_shape_map::TShapeMap;
 use crate::typing_env;
@@ -140,7 +141,9 @@ impl Solver<'_> {
                             match index_expr {
                                 aast::Expr_::String(s) => {
                                     let field_name =
-                                        TshapeFieldName::TSFlitStr(PosByteString(Pos::NONE, s.clone()));
+                                        t_shape_field::make(TshapeFieldName::TSFlitStr(
+                                            PosByteString(Pos::NONE, s.clone()),
+                                        ));
                                     let sft_ty = match get_node(&val_ty) {
                                         Ty_::Tunion(tyl) => {
                                             let tyl: Vec<Ty> =
@@ -175,7 +178,9 @@ impl Solver<'_> {
                             match index_expr {
                                 aast::Expr_::String(s) => {
                                     let field_name =
-                                        TshapeFieldName::TSFlitStr(PosByteString(Pos::NONE, s.clone()));
+                                        t_shape_field::make(TshapeFieldName::TSFlitStr(
+                                            PosByteString(Pos::NONE, s.clone()),
+                                        ));
                                     Some(self.open_shape(field_name, false, val_ty.clone()))
                                 }
                                 aast::Expr_::Int(_) => Some(typing_make_type::vec(r.clone(), val_ty.clone())),

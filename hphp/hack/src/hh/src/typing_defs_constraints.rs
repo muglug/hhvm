@@ -157,7 +157,7 @@ pub enum ConstraintType_ {
     Tdestructure(Destructure),
     /// The type of a value we want to decompose based on a runtime type test.
     /// In the expression:
-    /// ```
+    /// ```hack
     /// if ($x is P) { ... } else { ... }
     /// ```
     ///

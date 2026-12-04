@@ -170,3 +170,86 @@ impl TypeValidator for Validator {
         self.invalid(acc, r, "type refinement")
     }
 }
+
+fn is_mergeable_splat_operand(env: &crate::typing_env_types::Env, ty: &Ty) -> bool {
+    let mut env = env.clone();
+    let (_, ty) = crate::typing_utils::strip_supportdyn(&mut env, ty.clone());
+    let ty = env::expand_type(&mut env, ty);
+    matches!(get_node(&ty), Ty_::Tshape(_) | Ty_::Tdynamic(_))
+        || crate::typing_defs::is_nothing(&ty)
+}
+
+/// HHVM compares case types by witness. Other unions cannot appear in a
+/// reified argument, including unions that a shape spread would produce.
+pub struct UnionValidator;
+
+pub fn union_validator() -> UnionValidator {
+    UnionValidator
+}
+
+impl TypeValidator for UnionValidator {
+    fn on_tunion(&self, acc: ValidationState, r: &R, tyl: &[DeclTy]) -> ValidationState {
+        if tyl.is_empty() {
+            acc
+        } else {
+            self.invalid(acc, r, "a union type")
+        }
+    }
+
+    fn on_tshape(
+        &self,
+        mut acc: ValidationState,
+        r: &R,
+        shape: &d::ShapeType<R>,
+    ) -> ValidationState {
+        if let d::ShapeType::Splat(operands) = shape {
+            let mut ety_env = acc.ety_env.clone();
+            ety_env.under_type_constructor = true;
+            let mut local_env = acc.env.clone();
+            let elems: Vec<_> = operands
+                .iter()
+                .map(|ty| crate::typing_phase::localize(&ety_env, &mut local_env, ty).1)
+                .collect();
+            if !elems
+                .iter()
+                .all(|ty| is_mergeable_splat_operand(&local_env, ty))
+            {
+                acc = self.invalid(acc, r, "a shape splat of a type that may be a union");
+            } else if !crate::typing_shape_disjointness::violations(&elems, &local_env).is_empty() {
+                acc = self.invalid(acc, r, "a shape splat whose elements may overlap");
+            }
+        }
+        inherited::on_tshape(self, acc, r, shape)
+    }
+
+    fn on_newtype(
+        &self,
+        acc: ValidationState,
+        _: &R,
+        _: &Positioned<TypeName, DeclPos>,
+        tyl: &[DeclTy],
+        _: &DeclTy,
+        _: &DeclTy,
+        ty: &DeclTy,
+    ) -> ValidationState {
+        tyl.iter()
+            .fold(self.on_type(acc, ty), |acc, arg| self.on_type(acc, arg))
+    }
+
+    fn on_tapply(
+        &self,
+        acc: ValidationState,
+        r: &R,
+        id: &Positioned<TypeName, DeclPos>,
+        tyl: &[DeclTy],
+    ) -> ValidationState {
+        match env::get_class_or_typedef(&acc.env, id.id_ref().as_str()) {
+            crate::decl_entry::T::Found(env::ClassOrTypedefResult::TypedefResult(td))
+                if matches!(td.type_assignment, d::TypedefTypeAssignment::CaseType(..)) =>
+            {
+                tyl.iter().fold(acc, |acc, ty| self.on_type(acc, ty))
+            }
+            _ => inherited::on_tapply(self, acc, r, id, tyl),
+        }
+    }
+}

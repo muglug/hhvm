@@ -135,13 +135,11 @@ pub mod common_argspecs {
     use crate::string_utils;
 
     thread_local! {
-        /// `from_for_bad_args`: the value of the `--from` ref of the parser
+        /// `from_for_early_init`: the value of the `--from` ref of the parser
         /// that is running (its default, then what `Arg` consumed). The OCaml
         /// keeps the ref itself; the ref here is a local of the parser, so
         /// this is a copy that its `--from` spec keeps up to date.
-        // Failure telemetry can retain the caller parsed so far, including aliases,
-        // without attempting to interpret the remaining malformed argv.
-        pub static FROM_FOR_BAD_ARGS: RefCell<Option<String>> = const { RefCell::new(None) };
+        pub static FROM_FOR_EARLY_INIT: RefCell<Option<String>> = const { RefCell::new(None) };
     }
 
     pub fn add_key_value(
@@ -207,12 +205,12 @@ pub mod common_argspecs {
     }
 
     pub fn from<'a>(value_ref: &'a RefCell<String>) -> Entry<'a> {
-        FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = Some(value_ref.borrow().clone()));
+        FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = Some(value_ref.borrow().clone()));
         (
             "--from".to_string(),
-            // `Arg.Set_string value_ref`, and the copy in `FROM_FOR_BAD_ARGS`.
+            // `Arg.Set_string value_ref`, and the copy in `FROM_FOR_EARLY_INIT`.
             Spec::String(Box::new(move |s| {
-                FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = Some(s.clone()));
+                FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = Some(s.clone()));
                 *value_ref.borrow_mut() = s;
                 Ok(())
             })),
@@ -383,16 +381,65 @@ pub fn is_interactive_from(from: &str) -> bool {
     ["", "[sh]"].contains(&from)
 }
 
-/// `log_help ~from log_event`: `log_event` between `Hack_event_logger.client_init`
-/// and `flush`, with stderr logging off, every exception but
-/// `Exit_status.Exit_with` swallowed. The OSS `Hack_event_logger` is a stub
-/// (`stubs/logging/hack_event_logger.ml`) and `crate::hack_event_logger` is
-/// compiled with `port` only, so `client_init` and `flush` are not called and
-/// the callers' events are no-ops.
-fn log_help(_from: &str, log_event: impl FnOnce()) {
+fn get_early_from() -> String {
+    common_argspecs::FROM_FOR_EARLY_INIT.with(|from| from.borrow().clone().unwrap_or_default())
+}
+
+fn set_up_early_logger() {
+    if !crate::hack_event_logger::is_initialized() {
+        crate::hack_event_logger::client_init(
+            crate::agent_session_id::get().as_deref(),
+            &crate::random_id::short_string(),
+            &get_early_from(),
+            false,
+            &[],
+            &path::make("."),
+        );
+    }
+}
+
+fn log_help(log_event: impl FnOnce()) {
     let stderr_level = hh_logger::level::min_level_stderr();
     hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
-    crate::utils::try_finally(log_event, || hh_logger::level::set_min_level_stderr(stderr_level))
+    crate::utils::try_finally(
+        || {
+            set_up_early_logger();
+            log_event();
+            crate::hack_event_logger::flush();
+        },
+        || hh_logger::level::set_min_level_stderr(stderr_level),
+    )
+}
+
+fn load_early_config() -> Result<crate::server_local_config::T, SysError> {
+    let stderr_level = hh_logger::level::min_level_stderr();
+    hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
+    crate::utils::try_finally(
+        || crate::server_local_config_load::load(
+            true,
+            &crate::config_file_version::Version::OpaqueVersion(None),
+            0,
+            false,
+            &get_early_from(),
+            &crate::config_file_common::empty(),
+        ),
+        || hh_logger::level::set_min_level_stderr(stderr_level),
+    )
+}
+
+fn maybe_inject_early_agent_help() {
+    if crate::agent_session_id::get().is_some() && is_interactive_from(&get_early_from()) {
+        match load_early_config() {
+            Ok(local_config) if local_config.inject_agent_help => {
+                set_up_early_logger();
+                crate::hack_event_logger::set_rollout_group(local_config.rollout_group.as_deref());
+                crate::hack_event_logger::set_rollout_flags(&crate::server_local_config_load::to_rollout_flags(&local_config));
+                crate::client_agent_help::inject_if_needed();
+            }
+            Ok(_) => {}
+            Err(e) => hh_logger::log(&format!("Early agent help operation failed: {e}")),
+        }
+    }
 }
 
 /// On malformed command line args, ensure we record telemetry.
@@ -403,25 +450,16 @@ pub mod die {
         // Avoid the user seeing stderr from failures to write to scuba
         let stderr_level = hh_logger::level::min_level_stderr();
         hh_logger::level::set_min_level_stderr(hh_logger::level::T::Off);
-        // `Utils.try_finally ~finally:(restore the level)`: the body is
-        // `Hack_event_logger.client_init ~from ?agent_session_id` (root and
-        // custom telemetry may be invalid, but the caller reference contains
-        // only the default and values already consumed by Arg),
-        // `client_bad_args ~command_name:"Args" ~exit_code exit_status e` and
-        // `flush`, with every exception but `Exit_status.Exit_with`
-        // (hh_client's SIGINT handler raises it) swallowed. Those are no-ops
-        // in the OSS build (`stubs/logging/hack_event_logger.ml`), and
-        // `crate::hack_event_logger` is compiled with `port` only, so they are
-        // not called.
-        let _from = common_argspecs::FROM_FOR_BAD_ARGS
-            .with(|r| r.borrow().clone())
-            .unwrap_or_default();
+        set_up_early_logger();
+        // Hack_event_logger.client_bad_args is a no-op in the OSS build.
+        crate::hack_event_logger::flush();
         hh_logger::level::set_min_level_stderr(stderr_level);
     }
 
     fn die(exit_status: exit_status::T, e: exception::T) -> ! {
         let exit_code = exit_status::exit_code(&exit_status);
         log(exit_code, &exit_status, &e);
+        maybe_inject_early_agent_help();
         stdlib_exit(exit_code as i32)
     }
 
@@ -481,7 +519,22 @@ pub fn parse_without_command(
     usage: &str,
     command: &str,
 ) -> Result<Vec<String>, Raised> {
-    let args: RefCell<Vec<String>> = RefCell::new(vec![]);
+    let mut args = vec![];
+    parse_options(options, usage, &mut |arg| {
+        args.push(arg);
+        Ok(())
+    })?;
+    if args.first().is_some_and(|arg| arg.eq_ignore_ascii_case(command)) {
+        args.remove(0);
+    }
+    Ok(args)
+}
+
+fn parse_options(
+    options: Vec<Entry<'_>>,
+    usage: &str,
+    on_anon_arg: &mut dyn FnMut(String) -> Res,
+) -> Result<(), Raised> {
     let argv = ocaml_sys::argv();
     let mut speclist = ocaml_arg::align(options, None);
     let current = Cell::new(0);
@@ -490,10 +543,7 @@ pub fn parse_without_command(
             Some(&current),
             &argv,
             &mut speclist,
-            &mut |x| {
-                args.borrow_mut().push(x);
-                Ok(())
-            },
+            on_anon_arg,
             usage,
         )
     }));
@@ -515,13 +565,7 @@ pub fn parse_without_command(
         Ok(Err(Exn::Raise(exit_with))) => return Err(Raised::ExitWith(exit_with)),
         Err(payload) => die::internal_exception(exception::wrap(payload)),
     }
-    let args = args.into_inner();
-    match args.as_slice() {
-        [x, rest @ ..] if x.to_ascii_lowercase() == command.to_ascii_lowercase() => {
-            Ok(rest.to_vec())
-        }
-        _ => Ok(args),
-    }
+    Ok(())
 }
 
 pub fn interpret_root(paths: &[String]) -> path::T {
@@ -642,36 +686,6 @@ fn to_arg_specs(options: Vec<(String, Spec<'_>, String, ArgKind)>) -> Vec<Entry<
         .collect()
 }
 
-fn print_agent_help() {
-    print!(
-        "{}",
-        r####"# Type-checking
-1. **Start with `hh --single`** for localized error signals (paths relative to
-   `www/`); iterate until it passes:
-   `cd "$(sl root)/www" && hh --single path/to/file.php`. For several files, repeat
-   the flag (`hh --single a.php --single b.php`) or use `hh --multi <listfile>`
-   (one path per line); extra bare paths are read as the www root, not as files.
-2. **Never stop there** — once edits are final, run full `hh` (no file args) to
-   catch cross-file breakage: `cd "$(sl root)/www" && hh`
-3. **Pass `--reason` with a concise explanation** for any non-trivial `hh`
-   command. It is unnecessary for plain `hh`, `hh --single`, and `hh --multi`.
-
-# Locating a symbol's definition
-
-Facts-based autoloading means file paths need not match symbol names, so don't
-guess or glob for `<SymbolName>.php`; ask the typechecker:
-
-```bash
-cd "$(sl root)/www" && hh --identify <SymbolName> --json --reason '<why>'
-```
-
-It prints each declaration's file, line, and kind; `--json` is mandatory. Qualify
-methods as `'<Class>::<method>'`; bare method names return `[]`. For unknown names,
-search `www` for `class <Name>`, `interface <Name>`, or `function <method>`.
-"####
-    );
-}
-
 pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<ClientCheckEnv, Raised> {
     let argv0 = ocaml_sys::argv().first().cloned().unwrap_or_default();
     // arg parse output refs
@@ -681,6 +695,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     let custom_hhi_path: RefCell<Option<String>> = RefCell::new(None);
     let error_format: Cell<Option<diagnostics::Format>> = Cell::new(None);
     let force_dormant_start = Cell::new(false);
+    let force_streaming_diagnostics = Cell::new(false);
     let from = RefCell::new(from_default.to_string());
     let show_spinner: Cell<Option<bool>> = Cell::new(None);
     let show_tast = Cell::new(false);
@@ -803,7 +818,10 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         }
     };
     let files_to_check_ref = &files_to_check;
+    let saw_single = Cell::new(false);
+    let saw_single_ref = &saw_single;
     let add_single = move |x: String| -> Res {
+        saw_single_ref.set(true);
         files_to_check_ref.borrow_mut().insert(0, x);
         Ok(())
     };
@@ -1102,26 +1120,26 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
                 *isolation_move_to_ref.borrow_mut() = Some(s);
                 Ok(())
             })),
-            " <dir> move the directory named by --isolation-seed-dir into <dir>, under its own name, if it can move and the move introduces no errors; otherwise leave it where it was. Moves the files on disk and nothing else. The server should run with --config edenfs_file_watcher_enabled=true, or it may not see the move",
+            " <dir> move the directory named by --isolation-input-dir into <dir>, under its own name, if it can move and the move introduces no errors; otherwise leave it where it was. Moves the files on disk and nothing else. The server should run with --config edenfs_file_watcher_enabled=true, or it may not see the move",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-grow",
+            "--isolation-grow-clusters",
             Spec::Set(&isolation_grow),
             " grow a bigger cluster around each starting file, instead of reporting its smallest isolatable set",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-output",
+            "--isolation-clusters-file",
             Spec::String(Box::new(move |s| {
                 *isolation_output_ref.borrow_mut() = Some(s);
                 Ok(())
             })),
-            " <file> write clusters to <file> as JSON lines as they are found, and print only the summary",
+            " <file> write clusters to <file> as JSON lines as they are found; without it they go to a new file in the temporary directory, which the result names",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-framework",
+            "--isolation-input-framework",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_framework_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1130,7 +1148,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-list",
+            "--isolation-input-list",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_list_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1139,7 +1157,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-dir",
+            "--isolation-input-dir",
             Spec::String(Box::new(move |s| {
                 *isolation_seed_dir_ref.borrow_mut() = Some(s);
                 Ok(())
@@ -1205,7 +1223,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-max-seeds",
+            "--isolation-max-input-files",
             Spec::Int(Box::new(move |n| {
                 isolation_max_seeds_ref.set(Some(n));
                 Ok(())
@@ -1214,9 +1232,9 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
-            "--isolation-seed-offset",
+            "--isolation-skip-input-files",
             Spec::SetInt(&isolation_seed_offset),
-            " <n> skip the first <n> seeds; pair with --isolation-max-seeds to walk the seed list in chunks",
+            " <n> skip the first <n> seeds; pair with --isolation-max-input-files to walk the seed list in chunks",
             (ArgNonUserFacing, HelpOptions),
         ),
         opt(
@@ -1500,6 +1518,12 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             &(" prints a list of all related classes or methods".to_string()
                 + " to the given class"),
             (ArgUserFacing, HelpModes),
+        ),
+        opt(
+            "--force-streaming-diagnostics",
+            Spec::Set(&force_streaming_diagnostics),
+            " Ensure errors and warnings are streamed even when the caller of `hh` is not a tty",
+            (ArgNonUserFacing, HelpOptions),
         ),
         opt(
             "--json",
@@ -2151,25 +2175,41 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     if ultrahelp || argv_has("--help") || argv_has("-help") {
         print!("{}", help(ultrahelp));
         let _ = std::io::stdout().flush();
-        // `Hack_event_logger.help ~kind:(if ultrahelp then "ultrahelp" else
-        // "help")`: a no-op in the OSS build.
-        log_help(from_default, || {});
+        log_help(|| crate::hack_event_logger::help(if ultrahelp { "ultrahelp" } else { "help" }));
+        maybe_inject_early_agent_help();
         stdlib_exit(0)
     }
 
     if argv_has("--agent-help") {
-        print_agent_help();
-        // `Hack_event_logger.agent_help`: a no-op in the OSS build.
-        log_help(from_default, || {});
+        set_up_early_logger();
+        crate::client_agent_help::show_explicit_help();
         stdlib_exit(0)
     }
 
-    let args = match parse_without_command(
-        to_arg_specs(options),
-        &usage,
-        client_command::command_name(cmd),
-    ) {
-        Ok(args) => args,
+    let positional_args = RefCell::new(Vec::new());
+    let is_first_positional_arg = Cell::new(true);
+    let command = client_command::command_name(cmd);
+    let looks_like_file = |arg: &str| {
+        let final_component = arg.rsplit('/').next().unwrap_or_default();
+        final_component.rsplit_once('.').is_some_and(|(_, extension)| !extension.is_empty())
+    };
+    let add_positional_arg = |arg: String| -> Res {
+        if is_first_positional_arg.replace(false) && arg.eq_ignore_ascii_case(command) {
+            return Ok(());
+        }
+        if saw_single.get() && (arg == "-" || looks_like_file(&arg)) {
+            add_single(arg)
+        } else if arg == "-" {
+            Err(Exn::Bad("unknown option '-'".to_string()))
+        } else {
+            positional_args.borrow_mut().push(arg);
+            Ok(())
+        }
+    };
+    let mut specs = to_arg_specs(options);
+    specs.insert(0, ("-".to_string(), Spec::Unit(Box::new(|| add_positional_arg("-".to_string()))), String::new()));
+    match parse_options(specs, &usage, &mut |arg| add_positional_arg(arg)) {
+        Ok(()) => (),
         Err(Raised::ParseError(ArgError {
             message,
             usage: Some(_),
@@ -2184,6 +2224,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         Err(e) => return Err(e),
     };
 
+    let args = positional_args.into_inner();
     validate_check_args(&invalid_warning_codes.borrow());
 
     if output_json.get() && output_jsonl.get() {
@@ -2212,17 +2253,17 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     let mode = match mode.unwrap_or(ModeStatus) {
         ModeIsolation(_) => {
             let options = isolation_options();
-            // Nothing grows without [--isolation-grow], so there is no cluster to cap.
+            // Nothing grows without [--isolation-grow-clusters], so there is no cluster to cap.
             if isolation_max_cluster_size.get().is_some() && !isolation_grow.get() {
                 die::bad_args(
-                    "--isolation-max-cluster-size caps a growing cluster; pass --isolation-grow to grow one",
+                    "--isolation-max-cluster-size caps a growing cluster; pass --isolation-grow-clusters to grow one",
                     None,
                 )
             }
             let mode_flags_given: Vec<String> = [
                 ("--isolation-movable", isolation_movable.get()),
                 ("--isolation-move-to", isolation_move_to.borrow().is_some()),
-                ("--isolation-grow", isolation_grow.get()),
+                ("--isolation-grow-clusters", isolation_grow.get()),
             ]
             .into_iter()
             .filter_map(|(flag, given)| given.then(|| flag.to_string()))
@@ -2304,6 +2345,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
         custom_telemetry_data: custom_telemetry_data.into_inner(),
         error_format: error_format.get(),
         force_dormant_start: force_dormant_start.get(),
+        force_streaming_diagnostics: force_streaming_diagnostics.get(),
         from,
         show_spinner: show_spinner.get().unwrap_or(is_interactive),
         ignore_hh_version: ignore_hh_version.get(),
@@ -2817,7 +2859,7 @@ pub fn parse_download_saved_state_args() -> Result<HeavyCommand, Raised> {
 
 /// The `Exit_status.Exit_with` that a spec's function raised is the `Err`.
 pub fn parse_args(from_default: &str) -> Result<Command, ExitWith> {
-    common_argspecs::FROM_FOR_BAD_ARGS.with(|r| *r.borrow_mut() = None);
+    common_argspecs::FROM_FOR_EARLY_INIT.with(|r| *r.borrow_mut() = None);
     let command = parse_command();
     let result = match command {
         CommandKeyword::CKNone | CommandKeyword::CKCheck => {
@@ -2845,6 +2887,7 @@ pub fn parse_args(from_default: &str) -> Result<Command, ExitWith> {
         // reproduce what [Arg.parse] used to do here.
         Err(Raised::Help(message)) => {
             print!("{}", message);
+            maybe_inject_early_agent_help();
             stdlib_exit(0)
         }
         Err(Raised::ParseError(ArgError { message, usage })) => {
@@ -3290,10 +3333,10 @@ mod tests {
         assert_eq!(env.desc, "--isolation");
         let env = check(&[
             "--isolation",
-            "--isolation-grow",
-            "--isolation-output",
+            "--isolation-grow-clusters",
+            "--isolation-clusters-file",
             "out.jsonl",
-            "--isolation-seed-dir",
+            "--isolation-input-dir",
             "a/b",
             "--isolation-max-dependents",
             "7",
@@ -3306,9 +3349,9 @@ mod tests {
             "--isolation-max-memory",
             "50",
             "--isolation-allow-long-run",
-            "--isolation-max-seeds",
+            "--isolation-max-input-files",
             "4",
-            "--isolation-seed-offset",
+            "--isolation-skip-input-files",
             "2",
             &root,
         ])
@@ -3336,15 +3379,15 @@ mod tests {
             mode => panic!("{:?}", mode),
         };
         assert_eq!(
-            mode_of(&["--isolation-seed-dir", "d", "--isolation-movable", "--isolation", &root]),
+            mode_of(&["--isolation-input-dir", "d", "--isolation-movable", "--isolation", &root]),
             Mode::CheckMovability
         );
         assert_eq!(
-            mode_of(&["--isolation", "--isolation-seed-dir", "d", "--isolation-move-to", "e", &root]),
+            mode_of(&["--isolation", "--isolation-input-dir", "d", "--isolation-move-to", "e", &root]),
             Mode::MoveTo("e".to_string())
         );
         // Isolation flags alone select no mode.
-        assert_eq!(check(&["--isolation-grow", &root]).unwrap().mode, ModeStatus);
+        assert_eq!(check(&["--isolation-grow-clusters", &root]).unwrap().mode, ModeStatus);
         let env = check(&["--validate-isolation", "list.txt", &root]).unwrap();
         assert_eq!(env.mode, ModeValidateIsolation("list.txt".to_string()));
         assert_eq!(env.desc, "--validate-isolation");

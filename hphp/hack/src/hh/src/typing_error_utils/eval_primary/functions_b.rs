@@ -3065,6 +3065,19 @@ pub fn to_error(t: primary::T, env: &crate::typing_env_types::Env) -> T {
             var_ty_pos,
             class_pos,
         } => static_property_type_generic_param(pos, class_pos, var_ty_pos),
+        StaticPropTypeThisInGenericClass { pos, var_ty_pos, class_pos } => create(
+            ErrorCode::ClassVarTypeGenericParam,
+            lazy!(Message(pos, "`this` cannot be used in the type of a static property of a generic class".into())),
+            Some(lazy!(vec![
+                Message(var_ty_pos, "This is where the type of the static property was declared".into()),
+                Message(class_pos, "Every instantiation of this class shares the property, so `this` could be read back with other type arguments".into()),
+            ])), None,
+        ),
+        StaticPropTypeThisNotLsb { pos, class_pos } => create(
+            ErrorCode::ClassVarTypeGenericParam,
+            lazy!(Message(pos, "`this` cannot be used in the type of a static property unless it is `<<__LSB>>`".into())),
+            Some(lazy!(vec![Message(class_pos, "This class and all its subclasses share the property, so `this` could be read back as another class".into())])), None,
+        ),
         ContravariantThis {
             pos,
             class_name,

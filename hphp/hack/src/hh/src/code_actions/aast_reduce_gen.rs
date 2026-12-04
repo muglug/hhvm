@@ -1546,7 +1546,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r0 = v.plus(r0, r1); r0 }
         }
         #[inline]
-        fn helper15<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper14<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(
                 ClassId<Ex, En>,
                 Vec<Targ<Ex>>,
@@ -1560,7 +1560,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r2 = a.2.saccept(c, v); let r3 = a.3.saccept(c, v); let r4 = v.visit_ex(c, &a.4); let r0 = v.plus(r0, r1); let r0 = v.plus(r0, r2); let r0 = v.plus(r0, r3); let r0 = v.plus(r0, r4); r0 }
         }
         #[inline]
-        fn helper16<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper15<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(Fun_<Ex, En>, Vec<CaptureLid<Ex>>)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1568,7 +1568,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r0 = v.plus(r0, r1); r0 }
         }
         #[inline]
-        fn helper17<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper16<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(ClassName, Vec<XhpAttribute<Ex, En>>, Vec<Expr<Ex, En>>)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1576,7 +1576,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r2 = a.2.saccept(c, v); let r0 = v.plus(r0, r1); let r0 = v.plus(r0, r2); r0 }
         }
         #[inline]
-        fn helper18<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper17<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(ImportFlavor, Expr<Ex, En>)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1584,7 +1584,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r0 = v.plus(r0, r1); r0 }
         }
         #[inline]
-        fn helper19<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper18<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(ClassName, Option<CollectionTarg<Ex>>, Vec<Afield<Ex, En>>)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1592,7 +1592,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r2 = a.2.saccept(c, v); let r0 = v.plus(r0, r1); let r0 = v.plus(r0, r2); r0 }
         }
         #[inline]
-        fn helper20<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper19<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(ClassName, Pstring)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1600,7 +1600,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r0 = v.plus(r0, r1); r0 }
         }
         #[inline]
-        fn helper21<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper20<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(Option<(Targ<Ex>, Targ<Ex>)>, Expr<Ex, En>, Expr<Ex, En>)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1608,7 +1608,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r2 = a.2.saccept(c, v); let r0 = v.plus(r0, r1); let r0 = v.plus(r0, r2); r0 }
         }
         #[inline]
-        fn helper22<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper21<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(Option<ClassName>, String)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1616,7 +1616,7 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             { let r0 = a.0.saccept(c, v); let r1 = a.1.saccept(c, v); let r0 = v.plus(r0, r1); r0 }
         }
         #[inline]
-        fn helper23<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
+        fn helper22<'node, A, P: Params + Params<Ex = Ex> + Params<En = En>, Ex, En>(
             a: &'node Box<(Expr<Ex, En>, Ex, Ex, HoleSource)>,
             c: &mut P::Context,
             v: &mut dyn Reducer<'node, P, A>,
@@ -1664,19 +1664,19 @@ impl<P: Params> SNode<P> for Expr_<P::Ex, P::En> {
             Expr_::Eif(a) => helper12(a, c, v),
             Expr_::Is(a) => helper13(a, c, v),
             Expr_::As(a0) => a0.saccept(c, v),
-            Expr_::New(a) => helper15(a, c, v),
+            Expr_::New(a) => helper14(a, c, v),
             Expr_::Efun(a0) => a0.saccept(c, v),
-            Expr_::Lfun(a) => helper16(a, c, v),
-            Expr_::Xml(a) => helper17(a, c, v),
-            Expr_::Import(a) => helper18(a, c, v),
-            Expr_::Collection(a) => helper19(a, c, v),
+            Expr_::Lfun(a) => helper15(a, c, v),
+            Expr_::Xml(a) => helper16(a, c, v),
+            Expr_::Import(a) => helper17(a, c, v),
+            Expr_::Collection(a) => helper18(a, c, v),
             Expr_::ExpressionTree(a0) => a0.saccept(c, v),
             Expr_::Lplaceholder(a0) => a0.saccept(c, v),
-            Expr_::MethodCaller(a) => helper20(a, c, v),
-            Expr_::Pair(a) => helper21(a, c, v),
+            Expr_::MethodCaller(a) => helper19(a, c, v),
+            Expr_::Pair(a) => helper20(a, c, v),
             Expr_::ETSplice(a0) => a0.saccept(c, v),
-            Expr_::EnumClassLabel(a) => helper22(a, c, v),
-            Expr_::Hole(a) => helper23(a, c, v),
+            Expr_::EnumClassLabel(a) => helper21(a, c, v),
+            Expr_::Hole(a) => helper22(a, c, v),
             Expr_::Package(a0) => a0.saccept(c, v),
             Expr_::Nameof(a0) => a0.saccept(c, v),
         }

@@ -1016,11 +1016,10 @@ pub fn to_locl_ty(keytrace: Option<Keytrace>, ctx: &Arc<Ctx>, json: &J) -> Deser
                     (TshapeFieldName, ShapeFieldType),
                     DeserializationError,
                 > {
-                    let (name, name_keytrace) = get_val("name", (field_json, keytrace))?;
                     // We don't need position information for shape field names. They're
                     // only used for error messages and the like.
                     let dummy_pos = crate::pos_or_decl::NONE;
-                    let shape_field_name = match &name {
+                    let field_name_of_json = |name: &J, keytrace: &Keytrace| match name {
                         J::Int(n) => Ok(TshapeFieldName::TSFregexGroup(PosString(
                             dummy_pos.clone(),
                             n.to_string(),
@@ -1046,14 +1045,17 @@ pub fn to_locl_ty(keytrace: Option<Keytrace>, ctx: &Arc<Ctx>, json: &J) -> Deser
                             }
                             _ => deserialization_error(
                                 "Unexpected format for shape field name",
-                                &name_keytrace,
+                                keytrace,
                             ),
                         },
                         _ => deserialization_error(
                             "Unexpected format for shape field name",
-                            &name_keytrace,
+                            keytrace,
                         ),
-                    }?;
+                    };
+                    let (name, name_keytrace) = get_val("name", (field_json, keytrace))?;
+                    let declared = field_name_of_json(&name, &name_keytrace)?;
+                    let shape_field_name = crate::typing_defs::t_shape_field::make(declared);
                     // Optional field may be absent for shape-like arrays.
                     let optional = match get_val("optional", (field_json, keytrace)) {
                         Ok(_) => get_bool("optional", (field_json, keytrace))

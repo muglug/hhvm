@@ -165,7 +165,7 @@ fn status(
 }
 
 fn claims(s: &server_status::T) -> Vec<String> {
-    s.error_list
+    s.diagnostics.error_list
         .iter()
         .map(|d| {
             format!(
@@ -194,7 +194,7 @@ fn status_sorts_dedups_and_filters_warnings_out_by_default() {
     set_prefixes();
     let s = status(env_with(sample()), false, None, filter(false));
     assert_eq!(claims(&s), vec!["/a.php:1 a1", "/a.php:5 a5", "/b.php:3 b3"]);
-    assert_eq!(s.dropped_count, 0);
+    assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 0);
     assert_eq!(s.liveness, StatusLiveness::LiveStatus);
     assert_eq!(s.last_recheck_stats, None);
     assert_eq!(s.file_watcher_clock, None);
@@ -218,14 +218,14 @@ fn status_takes_max_errors_after_filtering() {
     set_prefixes();
     let s = status(env_with(sample()), false, Some(2), filter(true));
     assert_eq!(claims(&s), vec!["/a.php:2 a2w", "/a.php:1 a1"]);
-    assert_eq!(s.dropped_count, 2);
+    assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 2);
     let s = status(env_with(sample()), false, Some(0), filter(false));
     assert_eq!(claims(&s), Vec::<String>::new());
-    assert_eq!(s.dropped_count, 3);
+    assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 3);
     let s = status(env_with(sample()), false, Some(-1), filter(false));
-    assert_eq!(s.dropped_count, 3);
+    assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 3);
     let s = status(env_with(sample()), false, Some(10), filter(false));
-    assert_eq!(s.dropped_count, 0);
+    assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 0);
 }
 
 #[test]

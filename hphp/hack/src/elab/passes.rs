@@ -44,7 +44,6 @@ pub mod validate_class_consistent_construct;
 pub mod validate_supportdyn;
 pub mod validate_module;
 pub mod validate_function_hint_optional_parameters;
-pub mod validate_typed_open_shape;
 pub mod validate_named_variadic_type;
 pub mod validate_variadic_named_parameter;
 pub mod validate_clone_return_type;

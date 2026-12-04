@@ -61,6 +61,9 @@ pub mod hhconfig {
         ALLOWED_DECL_FIXME_CODES = "allowed_decl_fixme_codes",
         AUTO_NAMESPACE_MAP = "auto_namespace_map",
         BAN_MEMOIZE_ERASED_GENERIC_RETURN = "ban_memoize_erased_generic_return",
+        BAN_LSB_THIS_IN_GENERIC_CLASSES = "ban_lsb_this_in_generic_classes",
+        BAN_THIS_IN_NON_LSB_STATIC_SHAPE_FIELDS = "ban_this_in_non_lsb_static_shape_fields",
+        BAN_THIS_IN_NON_LSB_STATIC_FUNCTION_RETURN_TYPES = "ban_this_in_non_lsb_static_function_return_types",
         CONST_STATIC_PROPS = "const_static_props",
         DEREGISTER_PHP_STDLIB = "deregister_php_stdlib",
         DISABLE_XHP_CHILDREN_DECLARATIONS = "disable_xhp_children_declarations",
@@ -69,7 +72,6 @@ pub mod hhconfig {
         ENABLE_EXPERIMENTAL_STX_FEATURES = "enable_experimental_stx_features",
         ENABLE_XHP_CLASS_MODIFIER = "enable_xhp_class_modifier",
         EXPRESSION_TREE_SHAPE_NO_UNWRAP = "expression_tree_shape_no_unwrap",
-        ALLOW_SINGLE_STATEMENT_CONCURRENT = "allow_single_statement_concurrent",
         EVERYTHING_SDT = "everything_sdt",
         IGNORE_STRING_METHODS = "ignore_string_methods",
         INTERPRET_SOFT_TYPES_AS_LIKE_TYPES = "interpret_soft_types_as_like_types",
@@ -96,10 +98,6 @@ pub mod hhconfig {
         CONSTRAINT_METHOD_CALL = "constraint_method_call",
         DISABLE_PHYSICAL_EQUALITY = "disable_physical_equality",
         DISALLOW_DISCARDED_NULLABLE_AWAITABLES = "disallow_discarded_nullable_awaitables",
-        CHECK_DUPLICATE_ENUM_VALUES = "check_duplicate_enum_values",
-        CHECK_DUPLICATE_RUNTIME_SHAPE_KEYS = "check_duplicate_runtime_shape_keys",
-        INCLUDE_ENUM_MEMBER_VALUES = "include_enum_member_values",
-        INCLUDE_CONST_SHAPE_KEY_VALUES = "include_const_shape_key_values",
         DISALLOW_TOPLEVEL_REQUIRES = "disallow_toplevel_requires",
         DISALLOW_UNRESOLVED_TYPE_VARIABLES = "disallow_unresolved_type_variables",
         DUMP_TAST_HASHES = "dump_tast_hashes",
@@ -138,7 +136,6 @@ pub mod hhconfig {
         SILENCE_ERRORS_UNDER_DYNAMIC = "silence_errors_under_dynamic",
         REJECT_PROMOTED_PROPERTY_REDECLARATION = "reject_promoted_property_redeclaration",
         SKIP_CHECK_UNDER_DYNAMIC = "skip_check_under_dynamic",
-        TYPED_OPEN_SHAPES = "typed_open_shapes",
         NAMED_VARIADIC_TYPE = "named_variadic_type",
         VARIADIC_NAMED_PARAMETERS = "variadic_named_parameters",
         STRICT_CONSISTENT_CONSTRUCT = "strict_consistent_construct",
@@ -194,7 +191,6 @@ pub mod hhconfig {
         VERSION = "version",
         WARN_ON_NON_OPT_BUILD = "warn_on_non_opt_build",
         WARNINGS_GENERATED_FILES = "warnings_generated_files",
-        XHP_ATTRIBUTE_READS_NOT_REFINED = "xhp_attribute_reads_not_refined",
     }
 }
 
@@ -247,6 +243,7 @@ pub mod hhconf {
         IDE_LOAD_NAMING_TABLE_ON_DISK = "ide_load_naming_table_on_disk",
         IDE_NAMING_TABLE_UPDATE_THRESHOLD = "ide_naming_table_update_threshold",
         IDE_PARSER_CACHE = "ide_parser_cache",
+        LWT_LIBEV_ENGINE = "lwt_libev_engine",
         IDE_SYMBOLINDEX_SEARCH_PROVIDER = "ide_symbolindex_search_provider",
         SYMBOLINDEX_QUIET = "symbolindex_quiet",
 
@@ -257,7 +254,6 @@ pub mod hhconf {
         ROLLOUT_GROUP = "rollout_group",
         STATUS_SINGLE_USE_CACHED_DIAGNOSTICS = "status_single_use_cached_diagnostics",
         WORKLOAD_QUANTILE = "workload_quantile",
-        ZSTD_DECOMPRESS_BY_FILE = "zstd_decompress_by_file",
 
         // profiling
         MEMTRACE_DIR = "memtrace_dir",
@@ -299,7 +295,9 @@ pub mod hhconf {
         // server operations
         ATTEMPT_FIX_CREDENTIALS = "attempt_fix_credentials",
         CONSUME_STREAMING_ERRORS = "consume_streaming_errors",
+        ONLY_DEFAULT_TO_STREAMING_WHEN_IS_TTY = "only_default_to_streaming_when_is_tty",
         USE_AGENT_ERROR_FORMAT = "use_agent_error_format",
+        INJECT_AGENT_HELP = "inject_agent_help",
         CPU_PRIORITY = "cpu_priority",
         ENABLE_FUZZY_SEARCH = "enable_fuzzy_search",
         ENABLE_GLOBAL_ACCESS_CHECK = "enable_global_access_check",
@@ -310,6 +308,7 @@ pub mod hhconf {
         FETCH_REMOTE_OLD_DECLS = "fetch_remote_old_decls",
         ONLY_FETCH_REMOTE_OLD_DECL_DURING_INIT = "only_fetch_remote_old_decl_during_init",
         REMOTE_OLD_DECL_FETCHING_INCLUDE_NON_CLASS = "remote_old_decl_fetching_include_non_class",
+        POPULATE_OLD_DECL_HASHES = "populate_old_decl_hashes",
         DISABLE_RUST_PROVIDER_SHALLOW_DECL_INVALIDATION =
             "disable_rust_provider_shallow_decl_invalidation",
         ENABLE_ANNOTATION_AGNOSTIC_DECL_DIFFING = "enable_annotation_agnostic_decl_diffing",
@@ -450,10 +449,10 @@ mod tests {
                 assert_eq!(*key, name.to_ascii_lowercase());
             }
         }
-        assert_eq!(hhconfig::KEYS.len(), 133);
-        assert_eq!(hhconf::KEYS.len(), 132);
+        assert_eq!(hhconfig::KEYS.len(), 129);
+        assert_eq!(hhconf::KEYS.len(), 135);
         // No key is in both files, so `ALL_KEYS` has them all.
-        assert_eq!(ALL_KEYS.len(), 133 + 132);
+        assert_eq!(ALL_KEYS.len(), 129 + 135);
         assert_eq!(hhconfig::KEYS.first(), Some(&"abstract_static_props"));
         assert_eq!(hhconf::KEYS.last(), Some(&"watchman_synchronous_timeout"));
     }

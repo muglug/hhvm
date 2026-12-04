@@ -557,16 +557,12 @@ fn make_percentage_progress_message(
     } else {
         format!("{} ", unit)
     };
-    // so that 999999/1000000 will show as 99.9%, not 100.0%
-    let percent = (1000.0 * done_count as f64 / total_count as f64).floor() / 10.0;
-    let main_message = format!(
-        "{} {}/{} {}({}%)",
-        operation,
-        done_count,
-        total_count,
-        unit,
-        ocaml_printf::sprintf_f(1, percent)
-    );
+    let mut main_message = format!("{} {}/{} {}", operation, done_count, total_count, unit);
+    if total_count > 0 {
+        // Round down so 999999/1000000 remains 99.9%.
+        let percent = (1000.0 * done_count as f64 / total_count as f64).floor() / 10.0;
+        main_message.push_str(&format!("({}%)", ocaml_printf::sprintf_f(1, percent)));
+    }
     match extra {
         Some(extra) => format!("{} {}", main_message, extra),
         None => main_message,
@@ -1373,7 +1369,10 @@ pub mod errors_read {
                     })
                 }
             }
-            _ => panic!("impossible message combination"),
+            _ => Err((
+                OpenError::OReadError(ErrorsFileReadError::Malformed),
+                "Errors-file does not start with VersionHeader and Header".to_string(),
+            )),
         }
     }
 
@@ -2369,7 +2368,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             make_percentage_progress_message("op", 1, 0, "u", None),
-            "op 1/0 u (inf%)"
+            "op 1/0 u "
         );
     }
 

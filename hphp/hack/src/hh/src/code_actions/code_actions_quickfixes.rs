@@ -111,16 +111,16 @@ fn quickfix_positions_for_error(
     result
 }
 
-fn errors_to_quickfixes<'a>(
+fn diagnostics_to_quickfixes<'a>(
     ctx: &'a provider_context::T,
     entry: &'a Arc<provider_context::Entry>,
-    errors: diagnostics::T,
+    diagnostics: diagnostics::T,
     path: &RelativePath,
     classish_positions: &Rc<classish_positions::T<Pos>>,
     selection: &Pos,
 ) -> Vec<cat::Quickfix<'a>> {
-    let errors = diagnostics::get_diagnostic_list(Some(false), errors);
-    let errors_here: Vec<&Diagnostic> = errors
+    let diagnostics = diagnostics::get_diagnostic_list(Some(false), diagnostics);
+    let diagnostics_here: Vec<&Diagnostic> = diagnostics
         .iter()
         .filter(|e| {
             let available_positions = quickfix_positions_for_error(classish_positions, e);
@@ -129,13 +129,13 @@ fn errors_to_quickfixes<'a>(
                 .any(|p| crate::pos::contains(p, selection))
         })
         .collect();
-    let quickfixes = errors_here
+    let quickfixes = diagnostics_here
         .iter()
         .flat_map(|e| user_diagnostic::quickfixes(e));
     let mut standard_quickfixes: Vec<cat::Quickfix<'a>> = quickfixes
         .map(|q| convert_quickfix(ctx, entry, path, classish_positions, q))
         .collect();
-    let quickfixes_from_refactors = errors_here
+    let quickfixes_from_refactors = diagnostics_here
         .iter()
         .flat_map(|e| quickfixes_from_refactors::find(ctx, entry, e));
     standard_quickfixes.extend(quickfixes_from_refactors);
@@ -161,5 +161,5 @@ pub fn find<'a>(
     let tast_provider::ComputeTastAndErrors { diagnostics, .. } =
         tast_provider::compute_tast_and_errors_quarantined(ctx, entry, error_filter);
     let path = &entry.path;
-    errors_to_quickfixes(ctx, entry, diagnostics, path, &classish_positions, pos)
+    diagnostics_to_quickfixes(ctx, entry, diagnostics, path, &classish_positions, pos)
 }

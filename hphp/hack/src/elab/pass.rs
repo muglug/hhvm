@@ -3,7 +3,7 @@
 // This source code is licensed under the MIT license found in the
 // LICENSE file in the "hack" directory of this source tree.
 //
-// @generated SignedSource<<e3de1e3013c8a2ae33e9f595db3318f8>>
+// @generated SignedSource<<c51e622b9cb4ee38e7899bab8acb6769>>
 //
 // To regenerate this file, run:
 //   buck run @fbcode//mode/dev-nosan-lg fbcode//hphp/hack/src:oxidized_regen
@@ -3792,12 +3792,12 @@ impl Pass for Passes {
         Continue(())
     }
 }
-/// Two passes run as one: at each node the first, then the second
-/// (unless the first breaks), as `Passes` runs its list. Nest pairs
-/// (`Pair(a, Pair(b, c))`) to run more. Unlike `Passes`, a pair calls
-/// its passes statically, so the methods a pass does not override
-/// cost nothing, and cloning it (which the traversal does at every
-/// node) does not allocate.
+#[doc = r" Two passes run as one: at each node the first, then the second"]
+#[doc = r" (unless the first breaks), as `Passes` runs its list. Nest pairs"]
+#[doc = r" (`Pair(a, Pair(b, c))`) to run more. Unlike `Passes`, a pair calls"]
+#[doc = r" its passes statically, so the methods a pass does not override"]
+#[doc = r" cost nothing, and cloning it (which the traversal does at every"]
+#[doc = r" node) does not allocate."]
 #[derive(Clone, Copy, Default)]
 pub struct Pair<A, B>(pub A, pub B);
 impl<A, B> Pass for Pair<A, B>
@@ -4240,6 +4240,24 @@ where
     ) -> ControlFlow<()> {
         self.0.on_ty_et_splice_bottom_up(env, elem)?;
         self.1.on_ty_et_splice_bottom_up(env, elem)
+    }
+    #[inline(always)]
+    fn on_ty_shape_expr_field_top_down(
+        &mut self,
+        env: &Env,
+        elem: &mut ShapeExprField<Ex, En>,
+    ) -> ControlFlow<()> {
+        self.0.on_ty_shape_expr_field_top_down(env, elem)?;
+        self.1.on_ty_shape_expr_field_top_down(env, elem)
+    }
+    #[inline(always)]
+    fn on_ty_shape_expr_field_bottom_up(
+        &mut self,
+        env: &Env,
+        elem: &mut ShapeExprField<Ex, En>,
+    ) -> ControlFlow<()> {
+        self.0.on_ty_shape_expr_field_bottom_up(env, elem)?;
+        self.1.on_ty_shape_expr_field_bottom_up(env, elem)
     }
     #[inline(always)]
     fn on_ty_expr__top_down(&mut self, env: &Env, elem: &mut Expr_<Ex, En>) -> ControlFlow<()> {

@@ -14,8 +14,8 @@
 //! `Tast_provider.compute_tast_and_errors_quarantined` on the opened file).
 
 use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 use bstr::BString;
 use pos::Prefix;
@@ -29,12 +29,25 @@ use crate::provider_context;
 use crate::relative_path;
 use crate::tast_provider;
 
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// One test at a time (the providers' context is installed globally), on a
-/// large stack.
-fn run(f: impl FnOnce() + Send + 'static) {
-    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+/// Provider installations and quarantine stacks are shared across the process.
+/// Give each case its own heaps, as the IDE daemon test harness does.
+fn run(name: &str, f: impl FnOnce() + Send + 'static) {
+    const CHILD: &str = "HH_LAZY_CTX_TEST_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let test = format!("lazy_ctx_tests::{name}");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test} failed:\n{stdout}\n{stderr}"
+        );
+        return;
+    }
     if let Err(e) = crate::check::run_on_large_stack("lazy_ctx test", f) {
         std::panic::resume_unwind(e)
     }
@@ -217,7 +230,7 @@ class F extends B {}
 /// context over the tree's naming database are those of the eager context.
 #[test]
 fn lazy_context_checks_as_the_eager_one() {
-    run(|| {
+    run("lazy_context_checks_as_the_eager_one", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let eager_ctx = eager(TREE);
         let db = naming_db(&eager_ctx, &names, "tree.sql");
@@ -250,7 +263,7 @@ fn lazy_context_checks_as_the_eager_one() {
 /// the database, entries are looked at first, canonical names.
 #[test]
 fn lazy_naming_lookups() {
-    run(|| {
+    run("lazy_naming_lookups", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let eager_ctx = eager(TREE);
         let db = naming_db(&eager_ctx, &names, "lookups.sql");
@@ -386,7 +399,7 @@ fn assert_like_eager(ctx: &provider_context::T, files: &[(String, String)], name
 /// rebuilt from scratch.
 #[test]
 fn naming_delta_follows_the_edits() {
-    run(|| {
+    run("naming_delta_follows_the_edits", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let db = naming_db(&eager(TREE), &names, "delta.sql");
         let (ctx, nt) = lazy(TREE, &db);
@@ -465,7 +478,7 @@ fn edited_from(files: &[(String, String)], changes: &[(&str, Option<&str>)]) -> 
 /// new file in the others), and its invariant failures.
 #[test]
 fn naming_delta_duplicates_and_invariants() {
-    run(|| {
+    run("naming_delta_duplicates_and_invariants", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let db = naming_db(&eager(TREE), &names, "dups.sql");
         let (ctx, nt) = lazy(TREE, &db);
@@ -537,7 +550,7 @@ fn naming_delta_duplicates_and_invariants() {
 /// the invalidation of the IDE daemon after a change on disk.
 #[test]
 fn integration_ml_ide_naming_cases() {
-    run(|| {
+    run("integration_ml_ide_naming_cases", || {
         let codes = |errors: &[String]| -> Vec<String> {
             errors
                 .iter()
@@ -683,7 +696,7 @@ fn footprint() {
 /// eager context; lookups fall back to SQLite and cache; a remove blocks.
 #[test]
 fn shared_memory_lazy_context() {
-    run(|| {
+    run("shared_memory_lazy_context", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let eager_ctx = eager(TREE);
         let db = naming_db(&eager_ctx, &names, "shared.sql");
@@ -745,7 +758,7 @@ fn shared_memory_lazy_context() {
 /// drops (`Naming_heap.pop_local_changes`, the decl heaps' stacks).
 #[test]
 fn shared_memory_quarantine_drops_the_caches() {
-    run(|| {
+    run("shared_memory_quarantine_drops_the_caches", || {
         let names: Vec<&str> = TREE.iter().map(|(n, _)| *n).collect();
         let db = naming_db(&eager(TREE), &names, "quarantine.sql");
         let root = Path::new(ROOT);

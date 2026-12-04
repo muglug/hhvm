@@ -37,7 +37,7 @@ struct Def {
     def_pos: Pos,
     def_rhs_pos: Pos,
     /// iff `def_needs_grouping`, then we need to surround with parentheses when inlining.
-    /// ```
+    /// ```text
     ///   $x = 3 + 4;
     ///   foo($x * 5); --inline--> foo((3+4) * 5)
     /// ```

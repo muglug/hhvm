@@ -442,12 +442,13 @@ fn flip_shadowed((pos, neg): (Occurrences, Occurrences)) -> (Occurrences, Occurr
 }
 
 fn get_typarams_union(
+    bound_polarity: fn(ConstraintKind) -> ast_defs::Variance,
     tracked: &im::OrdSet<String>,
     tenv: &TEnv,
     acc: (Occurrences, Occurrences),
     ty: &DeclTy,
 ) -> (Occurrences, Occurrences) {
-    let tp = get_typarams(tracked, tenv, ty);
+    let tp = get_typarams(bound_polarity, tracked, tenv, ty);
     union(acc, tp)
 }
 
@@ -472,18 +473,19 @@ fn get_fp_mode(fp: &DeclFunParam) -> ParamMode {
 }
 
 fn get_typarams(
+    bound_polarity: fn(ConstraintKind) -> ast_defs::Variance,
     tracked: &im::OrdSet<String>,
     tenv: &TEnv,
     ty: &DeclTy,
 ) -> (Occurrences, Occurrences) {
     let empty = || (Occurrences::new(), Occurrences::new());
     let get_typarams_union =
-        |acc: (Occurrences, Occurrences), ty: &DeclTy| get_typarams_union(tracked, tenv, acc, ty);
+        |acc: (Occurrences, Occurrences), ty: &DeclTy| get_typarams_union(bound_polarity, tracked, tenv, acc, ty);
     let get_typarams_list = |tyl: &[DeclTy]| {
         tyl.iter()
             .fold(empty(), |acc, ty| get_typarams_union(acc, ty))
     };
-    let get_typarams = |ty: &DeclTy| get_typarams(tracked, tenv, ty);
+    let get_typarams = |ty: &DeclTy| get_typarams(bound_polarity, tracked, tenv, ty);
     let single = |id: &str, pos: &R| {
         (
             Occurrences::unit(id.to_string(), vec![pos.clone()]),
@@ -600,13 +602,11 @@ fn get_typarams(
             let ret = get_typarams(&ft.ret);
             let get_typarams_constraint =
                 |acc: (Occurrences, Occurrences), (ck, ty): &(ConstraintKind, DeclTy)| {
-                    let tp = match ck {
-                        ConstraintKind::ConstraintAs => get_typarams(ty),
-                        ConstraintKind::ConstraintEq => {
-                            let tp = get_typarams(ty);
-                            union(flip_shadowed(tp.clone()), tp)
-                        }
-                        ConstraintKind::ConstraintSuper => flip_shadowed(get_typarams(ty)),
+                    let tp = get_typarams(ty);
+                    let tp = match bound_polarity(*ck) {
+                        ast_defs::Variance::Covariant => tp,
+                        ast_defs::Variance::Invariant => union(flip_shadowed(tp.clone()), tp),
+                        ast_defs::Variance::Contravariant => flip_shadowed(tp),
                     };
                     union(acc, tp)
                 };
@@ -762,6 +762,15 @@ fn get_typarams(
     }
 }
 
+/// The polarity of values flowing through a bound for redundant-generics checks.
+fn usage_bound_polarity(ck: ConstraintKind) -> ast_defs::Variance {
+    match ck {
+        ConstraintKind::ConstraintAs => ast_defs::Variance::Covariant,
+        ConstraintKind::ConstraintEq => ast_defs::Variance::Invariant,
+        ConstraintKind::ConstraintSuper => ast_defs::Variance::Contravariant,
+    }
+}
+
 /// Get (positive,negative) occurrences of generic parameters in a type.
 /// Only collect those present in tracked. If is_mutable is true, treat the
 /// type as invariant, i.e. all type parameters appear both positively and negatively.
@@ -772,7 +781,7 @@ pub fn get_positive_negative_generics(
     acc: (Occurrences, Occurrences),
     ty: &DeclTy,
 ) -> (Occurrences, Occurrences) {
-    let r = get_typarams(tracked, env, ty);
+    let r = get_typarams(usage_bound_polarity, tracked, env, ty);
     if is_mutable {
         union(acc, union(r.clone(), flip_shadowed(r)))
     } else {
@@ -1259,24 +1268,21 @@ fn fun_where_constraint(env: &env::T<'_>, wc: &aast::WhereConstraintHint) {
 /// positions. Uninstantiated `super` types are less likely to cause confusion,
 /// however -- you can't imagine doing very much with a returned value that is
 /// some (unspecified) supertype of a class.
+fn method_tparam_bound_polarity(ck: ConstraintKind) -> ast_defs::Variance {
+    match ck {
+        ConstraintKind::ConstraintAs => ast_defs::Variance::Contravariant,
+        ConstraintKind::ConstraintEq => ast_defs::Variance::Invariant,
+        ConstraintKind::ConstraintSuper => ast_defs::Variance::Covariant,
+    }
+}
+
 fn tparam_constraint(env: &env::T<'_>, (ck, h): &(ConstraintKind, aast::Hint)) {
-    let pos = h.0.clone();
-    let var = match ck {
-        ConstraintKind::ConstraintAs => Variance::Vcontravariant(vec![(
-            pos,
-            PositionDescr::RconstraintAs,
-            PositionVariance::Pcontravariant,
-        )]),
-        ConstraintKind::ConstraintEq => {
-            let reasons = vec![(pos, PositionDescr::RconstraintEq, PositionVariance::Pinvariant)];
-            Variance::Vinvariant(reasons.clone(), reasons)
-        }
-        ConstraintKind::ConstraintSuper => Variance::Vcovariant(vec![(
-            pos,
-            PositionDescr::RconstraintSuper,
-            PositionVariance::Pcovariant,
-        )]),
+    let reason = match ck {
+        ConstraintKind::ConstraintAs => PositionDescr::RconstraintAs,
+        ConstraintKind::ConstraintEq => PositionDescr::RconstraintEq,
+        ConstraintKind::ConstraintSuper => PositionDescr::RconstraintSuper,
     };
+    let var = make_variance(reason, h.0.clone(), method_tparam_bound_polarity(*ck));
     hint(env, &var, h)
 }
 
@@ -1299,7 +1305,7 @@ fn class_property(env: &env::T<'_>, prop: &nast::ClassVar) {
     if let Some(h) = &prop.type_.1 {
         if prop.is_static {
             // Static properties should not be generic at all. This is checked in
-            // Typing_toplevel.check_no_generic_static_property on the class decl,
+            // Typing_class.check_static_property_types on the class decl,
             // Since we need properties imported from traits as well.
         } else {
             match prop.visibility {

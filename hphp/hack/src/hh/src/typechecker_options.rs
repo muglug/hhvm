@@ -10,9 +10,8 @@
 //!
 //! Most of `typechecker_options.ml` is one function for each field, which
 //! returns the field (`let skip_tast_checks t = t.tco_skip_tast_checks`).
-//! Those are not here: read the field. This module has the functions that do
-//! something else, and the two accessors that the error renderers call as
-//! functions (`custom_error_config` and `tco_extended_reasons`).
+//! Most callers read those fields directly. This module also exposes the
+//! accessors used by the static-property checks and diagnostic formatters.
 
 use std::sync::LazyLock;
 
@@ -71,6 +70,10 @@ pub fn set_skip_hierarchy_checks(t: T) -> T {
     }
 }
 
+pub fn must_populate_old_decl_hashes(t: &T) -> bool {
+    t.tco_populate_old_decl_hashes || t.tco_remote_old_decl_fetching_include_non_class
+}
+
 pub fn custom_error_config(t: &T) -> CustomErrorConfig {
     t.tco_custom_error_config.clone()
 }
@@ -115,6 +118,18 @@ pub fn tco_extended_reasons(t: &T) -> Option<ExtendedReasonsConfig> {
 
 pub fn needs_concrete_class_function_pointer_check(t: &T) -> isize {
     t.needs_concrete_class_function_pointer_check
+}
+
+pub fn ban_lsb_this_in_generic_classes(t: &T) -> bool {
+    t.tco_ban_lsb_this_in_generic_classes
+}
+
+pub fn ban_this_in_non_lsb_static_shape_fields(t: &T) -> bool {
+    t.tco_ban_this_in_non_lsb_static_shape_fields
+}
+
+pub fn ban_this_in_non_lsb_static_function_return_types(t: &T) -> bool {
+    t.tco_ban_this_in_non_lsb_static_function_return_types
 }
 
 pub fn enable_recursive_case_types(t: T) -> T {

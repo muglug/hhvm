@@ -98,10 +98,10 @@ fn warn(file: &str, line: usize, text: &str) -> FinalizedDiagnostic {
 }
 
 fn status(error_list: Vec<FinalizedDiagnostic>, dropped_count: isize) -> server_status::T {
+    let (error_count, warning_count) = diagnostics::count_errors_and_warnings(&error_list);
     server_status::T {
         liveness: StatusLiveness::LiveStatus,
-        error_list,
-        dropped_count,
+        diagnostics: server_status::Diagnostics { error_list, error_count: error_count + dropped_count, warning_count },
         last_recheck_stats: None,
         file_watcher_clock: None,
     }
@@ -129,8 +129,8 @@ fn go_no_errors() {
     assert_eq!(res, "Exit_status.No_error");
 }
 
-/// Without an error format and not interactive, `Server_error.print_error_list`
-/// prints the errors and the exit code is 0.
+/// Without an error format and not interactive, `Server_error.print_diagnostics`
+/// prints the errors and the exit code is 2.
 #[test]
 fn go_errors_not_interactive() {
     let Some((out, res)) = in_child("go_errors_not_interactive", || {
@@ -138,7 +138,7 @@ fn go_errors_not_interactive() {
         let a = file("a.php");
         let ds = vec![err(&a, 3, "three"), err(&a, 1, "one")];
         let mut expected = vec![];
-        server_error::print_error_list(&mut expected, None, false, None, &ds, None);
+        server_error::print_diagnostics(&mut expected, None, false, None, &ds, false, None, None);
         let es = go(status(ds, 0), None, false, false, false, None);
         format!(
             "{}|{}",
@@ -149,7 +149,7 @@ fn go_errors_not_interactive() {
         return;
     };
     let (es, expected) = res.split_once('|').unwrap();
-    assert_eq!(es, "Exit_status.No_error");
+    assert_eq!(es, "Exit_status.Type_error");
     assert_eq!(out, expected);
     assert!(out.starts_with("ERROR: File \""));
 }
@@ -178,7 +178,7 @@ fn go_errors_with_a_format() {
     assert_eq!(
         out,
         format!(
-            "{}1 error, 1 warning found (only showing first 2, dropped 3)\n(but this may be stale, probably due to file watcher being unresponsive)\n",
+            "{}4 errors, 1 warning found (only showing first 2, dropped 3)\n(but this may be stale, probably due to file watcher being unresponsive)\n",
             diagnostics
         )
     );
@@ -229,7 +229,7 @@ fn go_json() {
         let a = file("a.php");
         let ds = vec![err(&a, 3, "e")];
         let mut expected = vec![];
-        server_error::print_error_list(&mut expected, None, true, Some(Format::Raw), &ds, None);
+        server_error::print_diagnostics(&mut expected, None, true, Some(Format::Raw), &ds, false, None, None);
         let es = go(status(ds, 0), Some(Format::Raw), true, true, false, None);
         format!(
             "{}|{}",
@@ -277,6 +277,7 @@ fn check_env(max_errors: Option<isize>, output_jsonl: bool) -> client_env::Clien
         custom_telemetry_data: vec![],
         error_format: Some(Format::Raw),
         force_dormant_start: false,
+        force_streaming_diagnostics: false,
         from: "test".to_string(),
         show_spinner: false,
         ignore_hh_version: false,

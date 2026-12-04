@@ -1700,67 +1700,67 @@ pub mod aast_defs {
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::ValCollection(b9) => {
-                let (a6, a7, a8) = &**b9;
+            oxidized::aast_defs::Expr_::ValCollection(b7) => {
+                let (a4, a5, a6) = &**b7;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "ValCollection (");
                 cut(p);
                 {
-                    let (a10, a11) = a6;
+                    let (a8, a9) = a4;
                     fprintf_open_tuple(p);
-                    aast_defs::pp_pos(p, a10);
+                    aast_defs::pp_pos(p, a8);
                     comma_space(p);
-                    aast_defs::pp_vc_kind(p, a11);
+                    aast_defs::pp_vc_kind(p, a9);
                     fprintf_close_tuple(p);
                 }
                 comma_space(p);
-                match a7 {
+                match a5 {
                     None => ps(p, "None"),
-                    Some(x12) => {
+                    Some(x10) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_targ(p, x12);
+                        aast_defs::pp_targ(p, x10);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
                 list_open(p);
-                for (i14, x13) in (a8).iter().enumerate() {
-                    if i14 > 0 {
+                for (i12, x11) in (a6).iter().enumerate() {
+                    if i12 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_expr(p, x13);
+                    aast_defs::pp_expr(p, x11);
                 }
                 list_close(p);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::KeyValCollection(b18) => {
-                let (a15, a16, a17) = &**b18;
+            oxidized::aast_defs::Expr_::KeyValCollection(b16) => {
+                let (a13, a14, a15) = &**b16;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "KeyValCollection (");
                 cut(p);
                 {
-                    let (a19, a20) = a15;
+                    let (a17, a18) = a13;
                     fprintf_open_tuple(p);
-                    aast_defs::pp_pos(p, a19);
+                    aast_defs::pp_pos(p, a17);
                     comma_space(p);
-                    aast_defs::pp_kvc_kind(p, a20);
+                    aast_defs::pp_kvc_kind(p, a18);
                     fprintf_close_tuple(p);
                 }
                 comma_space(p);
-                match a16 {
+                match a14 {
                     None => ps(p, "None"),
-                    Some(x21) => {
+                    Some(x19) => {
                         ps(p, "(Some ");
                         {
-                            let (a22, a23) = x21;
+                            let (a20, a21) = x19;
                             fprintf_open_tuple(p);
-                            aast_defs::pp_targ(p, a22);
+                            aast_defs::pp_targ(p, a20);
                             comma_space(p);
-                            aast_defs::pp_targ(p, a23);
+                            aast_defs::pp_targ(p, a21);
                             fprintf_close_tuple(p);
                         }
                         ps(p, ")");
@@ -1768,11 +1768,11 @@ pub mod aast_defs {
                 }
                 comma_space(p);
                 list_open(p);
-                for (i25, x24) in (a17).iter().enumerate() {
-                    if i25 > 0 {
+                for (i23, x22) in (a15).iter().enumerate() {
+                    if i23 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_field(p, x24);
+                    aast_defs::pp_field(p, x22);
                 }
                 list_close(p);
                 cut(p);
@@ -1781,71 +1781,71 @@ pub mod aast_defs {
             }
             oxidized::aast_defs::Expr_::This => ps(p, "This"),
             oxidized::aast_defs::Expr_::Omitted => ps(p, "Omitted"),
-            oxidized::aast_defs::Expr_::Invalid(a26) => {
+            oxidized::aast_defs::Expr_::Invalid(a24) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Invalid");
                 space(p);
-                match &**(a26) {
+                match &**(a24) {
                     None => ps(p, "None"),
-                    Some(x27) => {
+                    Some(x25) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_expr(p, x27);
+                        aast_defs::pp_expr(p, x25);
                         ps(p, ")");
                     }
                 }
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Id(a28) => {
+            oxidized::aast_defs::Expr_::Id(a26) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Id");
                 space(p);
-                aast_defs::pp_sid(p, &**(a28));
+                aast_defs::pp_sid(p, &**(a26));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Lvar(a29) => {
+            oxidized::aast_defs::Expr_::Lvar(a27) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Lvar");
                 space(p);
-                aast_defs::pp_lid(p, &**(a29));
+                aast_defs::pp_lid(p, &**(a27));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Dollardollar(a30) => {
+            oxidized::aast_defs::Expr_::Dollardollar(a28) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Dollardollar");
                 space(p);
-                aast_defs::pp_lid(p, &**(a30));
+                aast_defs::pp_lid(p, &**(a28));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Clone(a31) => {
+            oxidized::aast_defs::Expr_::Clone(a29) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Clone");
                 space(p);
-                aast_defs::pp_expr(p, &**(a31));
+                aast_defs::pp_expr(p, &**(a29));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::ArrayGet(b34) => {
-                let (a32, a33) = &**b34;
+            oxidized::aast_defs::Expr_::ArrayGet(b32) => {
+                let (a30, a31) = &**b32;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Array_get (");
                 cut(p);
-                aast_defs::pp_expr(p, a32);
+                aast_defs::pp_expr(p, a30);
                 comma_space(p);
-                match a33 {
+                match a31 {
                     None => ps(p, "None"),
-                    Some(x35) => {
+                    Some(x33) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_expr(p, x35);
+                        aast_defs::pp_expr(p, x33);
                         ps(p, ")");
                     }
                 }
@@ -1853,603 +1853,603 @@ pub mod aast_defs {
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::ObjGet(b40) => {
-                let (a36, a37, a38, a39) = &**b40;
+            oxidized::aast_defs::Expr_::ObjGet(b38) => {
+                let (a34, a35, a36, a37) = &**b38;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Obj_get (");
                 cut(p);
-                aast_defs::pp_expr(p, a36);
+                aast_defs::pp_expr(p, a34);
                 comma_space(p);
-                aast_defs::pp_expr(p, a37);
+                aast_defs::pp_expr(p, a35);
                 comma_space(p);
-                aast_defs::pp_operator_null_flavor(p, a38);
+                aast_defs::pp_operator_null_flavor(p, a36);
                 comma_space(p);
-                aast_defs::pp_prop_or_method(p, a39);
+                aast_defs::pp_prop_or_method(p, a37);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::ClassGet(b44) => {
-                let (a41, a42, a43) = &**b44;
+            oxidized::aast_defs::Expr_::ClassGet(b42) => {
+                let (a39, a40, a41) = &**b42;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Class_get (");
                 cut(p);
-                aast_defs::pp_class_id(p, a41);
+                aast_defs::pp_class_id(p, a39);
                 comma_space(p);
-                aast_defs::pp_pstring(p, a42);
+                aast_defs::pp_pstring(p, a40);
                 comma_space(p);
-                aast_defs::pp_prop_or_method(p, a43);
+                aast_defs::pp_prop_or_method(p, a41);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::ClassConst(b47) => {
-                let (a45, a46) = &**b47;
+            oxidized::aast_defs::Expr_::ClassConst(b45) => {
+                let (a43, a44) = &**b45;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Class_const (");
                 cut(p);
-                aast_defs::pp_class_id(p, a45);
+                aast_defs::pp_class_id(p, a43);
                 comma_space(p);
-                aast_defs::pp_pstring(p, a46);
+                aast_defs::pp_pstring(p, a44);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Call(a48) => {
+            oxidized::aast_defs::Expr_::Call(a46) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Call");
                 space(p);
-                aast_defs::pp_call_expr(p, &**(a48));
+                aast_defs::pp_call_expr(p, &**(a46));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::FunctionPointer(b52) => {
-                let (a49, a50, a51) = &**b52;
+            oxidized::aast_defs::Expr_::FunctionPointer(b50) => {
+                let (a47, a48, a49) = &**b50;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "FunctionPointer (");
                 cut(p);
-                aast_defs::pp_function_ptr_id(p, a49);
+                aast_defs::pp_function_ptr_id(p, a47);
                 comma_space(p);
                 list_open(p);
-                for (i54, x53) in (a50).iter().enumerate() {
-                    if i54 > 0 {
+                for (i52, x51) in (a48).iter().enumerate() {
+                    if i52 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_targ(p, x53);
+                    aast_defs::pp_targ(p, x51);
                 }
                 list_close(p);
                 comma_space(p);
-                aast_defs::pp_function_pointer_source(p, a51);
+                aast_defs::pp_function_pointer_source(p, a49);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Int(a55) => {
+            oxidized::aast_defs::Expr_::Int(a53) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Int");
                 space(p);
-                pp_string(p, a55);
+                pp_string(p, a53);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Float(a56) => {
+            oxidized::aast_defs::Expr_::Float(a54) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Float");
                 space(p);
-                pp_string(p, a56);
+                pp_string(p, a54);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::String(a57) => {
+            oxidized::aast_defs::Expr_::String(a55) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "String");
                 space(p);
-                aast_defs::pp_byte_string(p, a57);
+                aast_defs::pp_byte_string(p, a55);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::String2(a58) => {
+            oxidized::aast_defs::Expr_::String2(a56) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "String2");
                 space(p);
                 list_open(p);
-                for (i60, x59) in (a58).iter().enumerate() {
-                    if i60 > 0 {
+                for (i58, x57) in (a56).iter().enumerate() {
+                    if i58 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_expr(p, x59);
+                    aast_defs::pp_expr(p, x57);
                 }
                 list_close(p);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::PrefixedString(b63) => {
-                let (a61, a62) = &**b63;
+            oxidized::aast_defs::Expr_::PrefixedString(b61) => {
+                let (a59, a60) = &**b61;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "PrefixedString (");
                 cut(p);
-                pp_string(p, a61);
+                pp_string(p, a59);
                 comma_space(p);
-                aast_defs::pp_expr(p, a62);
+                aast_defs::pp_expr(p, a60);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Yield(a64) => {
+            oxidized::aast_defs::Expr_::Yield(a62) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Yield");
                 space(p);
-                aast_defs::pp_afield(p, &**(a64));
+                aast_defs::pp_afield(p, &**(a62));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Await(a65) => {
+            oxidized::aast_defs::Expr_::Await(a63) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Await");
+                space(p);
+                aast_defs::pp_expr(p, &**(a63));
+                close_box(p);
+                ps(p, ")");
+            }
+            oxidized::aast_defs::Expr_::Delay(a64) => {
+                ps(p, "(");
+                open_box(p, 2);
+                ps(p, "Delay");
+                space(p);
+                aast_defs::pp_expr(p, &**(a64));
+                close_box(p);
+                ps(p, ")");
+            }
+            oxidized::aast_defs::Expr_::ReadonlyExpr(a65) => {
+                ps(p, "(");
+                open_box(p, 2);
+                ps(p, "ReadonlyExpr");
                 space(p);
                 aast_defs::pp_expr(p, &**(a65));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Delay(a66) => {
-                ps(p, "(");
-                open_box(p, 2);
-                ps(p, "Delay");
-                space(p);
-                aast_defs::pp_expr(p, &**(a66));
-                close_box(p);
-                ps(p, ")");
-            }
-            oxidized::aast_defs::Expr_::ReadonlyExpr(a67) => {
-                ps(p, "(");
-                open_box(p, 2);
-                ps(p, "ReadonlyExpr");
-                space(p);
-                aast_defs::pp_expr(p, &**(a67));
-                close_box(p);
-                ps(p, ")");
-            }
-            oxidized::aast_defs::Expr_::Tuple(a68) => {
+            oxidized::aast_defs::Expr_::Tuple(a66) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Tuple");
                 space(p);
                 list_open(p);
-                for (i70, x69) in (a68).iter().enumerate() {
-                    if i70 > 0 {
+                for (i68, x67) in (a66).iter().enumerate() {
+                    if i68 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_expr(p, x69);
+                    aast_defs::pp_expr(p, x67);
                 }
                 list_close(p);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::List(a71) => {
+            oxidized::aast_defs::Expr_::List(a69) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "List");
                 space(p);
                 list_open(p);
-                for (i73, x72) in (a71).iter().enumerate() {
-                    if i73 > 0 {
+                for (i71, x70) in (a69).iter().enumerate() {
+                    if i71 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_expr(p, x72);
+                    aast_defs::pp_expr(p, x70);
                 }
                 list_close(p);
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::DestructureShape(a74) => {
+            oxidized::aast_defs::Expr_::DestructureShape(a72) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "DestructureShape");
                 space(p);
-                aast_defs::pp_destructure_shape(p, &**(a74));
+                aast_defs::pp_destructure_shape(p, &**(a72));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::DestructureTuple(a75) => {
+            oxidized::aast_defs::Expr_::DestructureTuple(a73) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "DestructureTuple");
                 space(p);
-                aast_defs::pp_destructure_tuple(p, &**(a75));
+                aast_defs::pp_destructure_tuple(p, &**(a73));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Cast(b78) => {
-                let (a76, a77) = &**b78;
+            oxidized::aast_defs::Expr_::Cast(b76) => {
+                let (a74, a75) = &**b76;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Cast (");
                 cut(p);
-                aast_defs::pp_hint(p, a76);
+                aast_defs::pp_hint(p, a74);
                 comma_space(p);
-                aast_defs::pp_expr(p, a77);
+                aast_defs::pp_expr(p, a75);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Unop(b81) => {
-                let (a79, a80) = &**b81;
+            oxidized::aast_defs::Expr_::Unop(b79) => {
+                let (a77, a78) = &**b79;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Unop (");
                 cut(p);
-                ast_defs::pp_uop(p, a79);
+                ast_defs::pp_uop(p, a77);
                 comma_space(p);
-                aast_defs::pp_expr(p, a80);
+                aast_defs::pp_expr(p, a78);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Binop(a82) => {
+            oxidized::aast_defs::Expr_::Binop(a80) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Binop");
                 space(p);
-                aast_defs::pp_binop(p, &**(a82));
+                aast_defs::pp_binop(p, &**(a80));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Assign(b86) => {
-                let (a83, a84, a85) = &**b86;
+            oxidized::aast_defs::Expr_::Assign(b84) => {
+                let (a81, a82, a83) = &**b84;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Assign (");
                 cut(p);
-                aast_defs::pp_expr(p, a83);
+                aast_defs::pp_expr(p, a81);
                 comma_space(p);
-                match a84 {
+                match a82 {
                     None => ps(p, "None"),
-                    Some(x87) => {
+                    Some(x85) => {
                         ps(p, "(Some ");
-                        ast_defs::pp_bop(p, x87);
+                        ast_defs::pp_bop(p, x85);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
-                aast_defs::pp_expr(p, a85);
+                aast_defs::pp_expr(p, a83);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Pipe(b92) => {
-                let (a88, a89, a90, a91) = &**b92;
+            oxidized::aast_defs::Expr_::Pipe(b90) => {
+                let (a86, a87, a88, a89) = &**b90;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Pipe (");
                 cut(p);
-                aast_defs::pp_lid(p, a88);
+                aast_defs::pp_lid(p, a86);
                 comma_space(p);
-                aast_defs::pp_expr(p, a89);
+                aast_defs::pp_expr(p, a87);
                 comma_space(p);
-                aast_defs::pp_expr(p, a90);
+                aast_defs::pp_expr(p, a88);
                 comma_space(p);
-                aast_defs::pp_operator_null_flavor(p, a91);
+                aast_defs::pp_operator_null_flavor(p, a89);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Eif(b96) => {
-                let (a93, a94, a95) = &**b96;
+            oxidized::aast_defs::Expr_::Eif(b94) => {
+                let (a91, a92, a93) = &**b94;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Eif (");
                 cut(p);
-                aast_defs::pp_expr(p, a93);
+                aast_defs::pp_expr(p, a91);
                 comma_space(p);
-                match a94 {
+                match a92 {
                     None => ps(p, "None"),
-                    Some(x97) => {
+                    Some(x95) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_expr(p, x97);
+                        aast_defs::pp_expr(p, x95);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
-                aast_defs::pp_expr(p, a95);
+                aast_defs::pp_expr(p, a93);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Is(b100) => {
-                let (a98, a99) = &**b100;
+            oxidized::aast_defs::Expr_::Is(b98) => {
+                let (a96, a97) = &**b98;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Is (");
                 cut(p);
-                aast_defs::pp_expr(p, a98);
+                aast_defs::pp_expr(p, a96);
                 comma_space(p);
-                aast_defs::pp_hint(p, a99);
+                aast_defs::pp_hint(p, a97);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::As(a101) => {
+            oxidized::aast_defs::Expr_::As(a99) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "As");
                 space(p);
-                aast_defs::pp_as_(p, &**(a101));
+                aast_defs::pp_as_(p, &**(a99));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::New(b110) => {
-                let (a105, a106, a107, a108, a109) = &**b110;
+            oxidized::aast_defs::Expr_::New(b105) => {
+                let (a100, a101, a102, a103, a104) = &**b105;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "New (");
                 cut(p);
-                aast_defs::pp_class_id(p, a105);
+                aast_defs::pp_class_id(p, a100);
                 comma_space(p);
                 list_open(p);
-                for (i112, x111) in (a106).iter().enumerate() {
-                    if i112 > 0 {
+                for (i107, x106) in (a101).iter().enumerate() {
+                    if i107 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_targ(p, x111);
+                    aast_defs::pp_targ(p, x106);
                 }
                 list_close(p);
                 comma_space(p);
                 list_open(p);
-                for (i114, x113) in (a107).iter().enumerate() {
-                    if i114 > 0 {
+                for (i109, x108) in (a102).iter().enumerate() {
+                    if i109 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_argument(p, x113);
+                    aast_defs::pp_argument(p, x108);
                 }
                 list_close(p);
                 comma_space(p);
-                match a108 {
+                match a103 {
                     None => ps(p, "None"),
-                    Some(x115) => {
+                    Some(x110) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_expr(p, x115);
+                        aast_defs::pp_expr(p, x110);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
-                (p.ex)(p.fmt, a109);
+                (p.ex)(p.fmt, a104);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Efun(a116) => {
+            oxidized::aast_defs::Expr_::Efun(a111) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Efun");
                 space(p);
-                aast_defs::pp_efun(p, &**(a116));
+                aast_defs::pp_efun(p, &**(a111));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Lfun(b119) => {
-                let (a117, a118) = &**b119;
+            oxidized::aast_defs::Expr_::Lfun(b114) => {
+                let (a112, a113) = &**b114;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Lfun (");
                 cut(p);
-                aast_defs::pp_fun_(p, a117);
+                aast_defs::pp_fun_(p, a112);
                 comma_space(p);
                 list_open(p);
-                for (i121, x120) in (a118).iter().enumerate() {
-                    if i121 > 0 {
+                for (i116, x115) in (a113).iter().enumerate() {
+                    if i116 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_capture_lid(p, x120);
+                    aast_defs::pp_capture_lid(p, x115);
                 }
                 list_close(p);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Xml(b125) => {
-                let (a122, a123, a124) = &**b125;
+            oxidized::aast_defs::Expr_::Xml(b120) => {
+                let (a117, a118, a119) = &**b120;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Xml (");
                 cut(p);
-                aast_defs::pp_class_name(p, a122);
+                aast_defs::pp_class_name(p, a117);
                 comma_space(p);
                 list_open(p);
-                for (i127, x126) in (a123).iter().enumerate() {
-                    if i127 > 0 {
+                for (i122, x121) in (a118).iter().enumerate() {
+                    if i122 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_xhp_attribute(p, x126);
+                    aast_defs::pp_xhp_attribute(p, x121);
                 }
                 list_close(p);
                 comma_space(p);
                 list_open(p);
-                for (i129, x128) in (a124).iter().enumerate() {
-                    if i129 > 0 {
+                for (i124, x123) in (a119).iter().enumerate() {
+                    if i124 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_expr(p, x128);
+                    aast_defs::pp_expr(p, x123);
                 }
                 list_close(p);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Import(b132) => {
-                let (a130, a131) = &**b132;
+            oxidized::aast_defs::Expr_::Import(b127) => {
+                let (a125, a126) = &**b127;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Import (");
                 cut(p);
-                aast_defs::pp_import_flavor(p, a130);
+                aast_defs::pp_import_flavor(p, a125);
                 comma_space(p);
-                aast_defs::pp_expr(p, a131);
+                aast_defs::pp_expr(p, a126);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Collection(b136) => {
-                let (a133, a134, a135) = &**b136;
+            oxidized::aast_defs::Expr_::Collection(b131) => {
+                let (a128, a129, a130) = &**b131;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Collection (");
                 cut(p);
-                aast_defs::pp_class_name(p, a133);
+                aast_defs::pp_class_name(p, a128);
                 comma_space(p);
-                match a134 {
+                match a129 {
                     None => ps(p, "None"),
-                    Some(x137) => {
+                    Some(x132) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_collection_targ(p, x137);
+                        aast_defs::pp_collection_targ(p, x132);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
                 list_open(p);
-                for (i139, x138) in (a135).iter().enumerate() {
-                    if i139 > 0 {
+                for (i134, x133) in (a130).iter().enumerate() {
+                    if i134 > 0 {
                         semi_space(p);
                     }
-                    aast_defs::pp_afield(p, x138);
+                    aast_defs::pp_afield(p, x133);
                 }
                 list_close(p);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::ExpressionTree(a140) => {
+            oxidized::aast_defs::Expr_::ExpressionTree(a135) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "ExpressionTree");
                 space(p);
-                aast_defs::pp_expression_tree(p, &**(a140));
+                aast_defs::pp_expression_tree(p, &**(a135));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Lplaceholder(a141) => {
+            oxidized::aast_defs::Expr_::Lplaceholder(a136) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Lplaceholder");
                 space(p);
-                aast_defs::pp_pos(p, &**(a141));
+                aast_defs::pp_pos(p, &**(a136));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::MethodCaller(b144) => {
-                let (a142, a143) = &**b144;
+            oxidized::aast_defs::Expr_::MethodCaller(b139) => {
+                let (a137, a138) = &**b139;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Method_caller (");
                 cut(p);
-                aast_defs::pp_class_name(p, a142);
+                aast_defs::pp_class_name(p, a137);
                 comma_space(p);
-                aast_defs::pp_pstring(p, a143);
+                aast_defs::pp_pstring(p, a138);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Pair(b148) => {
-                let (a145, a146, a147) = &**b148;
+            oxidized::aast_defs::Expr_::Pair(b143) => {
+                let (a140, a141, a142) = &**b143;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Pair (");
                 cut(p);
-                match a145 {
+                match a140 {
                     None => ps(p, "None"),
-                    Some(x149) => {
+                    Some(x144) => {
                         ps(p, "(Some ");
                         {
-                            let (a150, a151) = x149;
+                            let (a145, a146) = x144;
                             fprintf_open_tuple(p);
-                            aast_defs::pp_targ(p, a150);
+                            aast_defs::pp_targ(p, a145);
                             comma_space(p);
-                            aast_defs::pp_targ(p, a151);
+                            aast_defs::pp_targ(p, a146);
                             fprintf_close_tuple(p);
                         }
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
-                aast_defs::pp_expr(p, a146);
+                aast_defs::pp_expr(p, a141);
                 comma_space(p);
-                aast_defs::pp_expr(p, a147);
+                aast_defs::pp_expr(p, a142);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::ETSplice(a152) => {
+            oxidized::aast_defs::Expr_::ETSplice(a147) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "ET_Splice");
                 space(p);
-                aast_defs::pp_et_splice(p, &**(a152));
+                aast_defs::pp_et_splice(p, &**(a147));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::EnumClassLabel(b155) => {
-                let (a153, a154) = &**b155;
+            oxidized::aast_defs::Expr_::EnumClassLabel(b150) => {
+                let (a148, a149) = &**b150;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "EnumClassLabel (");
                 cut(p);
-                match a153 {
+                match a148 {
                     None => ps(p, "None"),
-                    Some(x156) => {
+                    Some(x151) => {
                         ps(p, "(Some ");
-                        aast_defs::pp_class_name(p, x156);
+                        aast_defs::pp_class_name(p, x151);
                         ps(p, ")");
                     }
                 }
                 comma_space(p);
-                pp_string(p, a154);
+                pp_string(p, a149);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Hole(b161) => {
-                let (a157, a158, a159, a160) = &**b161;
+            oxidized::aast_defs::Expr_::Hole(b156) => {
+                let (a152, a153, a154, a155) = &**b156;
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Hole (");
                 cut(p);
-                aast_defs::pp_expr(p, a157);
+                aast_defs::pp_expr(p, a152);
                 comma_space(p);
-                (p.ex)(p.fmt, a158);
+                (p.ex)(p.fmt, a153);
                 comma_space(p);
-                (p.ex)(p.fmt, a159);
+                (p.ex)(p.fmt, a154);
                 comma_space(p);
-                aast_defs::pp_hole_source(p, a160);
+                aast_defs::pp_hole_source(p, a155);
                 cut(p);
                 ps(p, "))");
                 close_box(p);
             }
-            oxidized::aast_defs::Expr_::Package(a162) => {
+            oxidized::aast_defs::Expr_::Package(a157) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Package");
                 space(p);
-                aast_defs::pp_sid(p, &**(a162));
+                aast_defs::pp_sid(p, &**(a157));
                 close_box(p);
                 ps(p, ")");
             }
-            oxidized::aast_defs::Expr_::Nameof(a163) => {
+            oxidized::aast_defs::Expr_::Nameof(a158) => {
                 ps(p, "(");
                 open_box(p, 2);
                 ps(p, "Nameof");
                 space(p);
-                aast_defs::pp_class_id(p, &**(a163));
+                aast_defs::pp_class_id(p, &**(a158));
                 close_box(p);
                 ps(p, ")");
             }

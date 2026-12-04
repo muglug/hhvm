@@ -122,6 +122,7 @@ pub enum T {
     SharedMemAssertionFailure,
     HashTableFull,
     IDENewClientConnected,
+    IDESelectError,
     LazyDeclBug,
     DeclHeapElemsBug,
     ParserHeapBuildError,
@@ -243,6 +244,7 @@ pub(crate) fn constructor_name(t: &T) -> &'static str {
         T::SharedMemAssertionFailure => "Shared_mem_assertion_failure",
         T::HashTableFull => "Hash_table_full",
         T::IDENewClientConnected => "IDE_new_client_connected",
+        T::IDESelectError => "IDE_select_error",
         T::LazyDeclBug => "Lazy_decl_bug",
         T::DeclHeapElemsBug => "Decl_heap_elems_bug",
         T::ParserHeapBuildError => "Parser_heap_build_error",
@@ -323,6 +325,7 @@ pub(crate) fn constant_constructor_of_name(name: &str) -> Option<T> {
         "Shared_mem_assertion_failure" => T::SharedMemAssertionFailure,
         "Hash_table_full" => T::HashTableFull,
         "IDE_new_client_connected" => T::IDENewClientConnected,
+        "IDE_select_error" => T::IDESelectError,
         "Lazy_decl_bug" => T::LazyDeclBug,
         "Decl_heap_elems_bug" => T::DeclHeapElemsBug,
         "Parser_heap_build_error" => T::ParserHeapBuildError,
@@ -520,6 +523,7 @@ pub fn exit_code(t: &T) -> isize {
         T::IDEInitFailure => 205,
         T::IDETypecheckerDied => 206,
         T::IDENewClientConnected => 207,
+        T::IDESelectError => 233,
         T::LazyDeclBug => 208,
         T::DeclHeapElemsBug => 209,
         T::ParserHeapBuildError => 210,
@@ -729,6 +733,7 @@ pub(crate) mod tests {
             T::SharedMemAssertionFailure,
             T::HashTableFull,
             T::IDENewClientConnected,
+            T::IDESelectError,
             T::LazyDeclBug,
             T::DeclHeapElemsBug,
             T::ParserHeapBuildError,
@@ -753,7 +758,7 @@ pub(crate) mod tests {
     fn constructors_round_trip_through_their_names() {
         let all = constant_constructors();
         // 74 constructors, 3 of them with an argument.
-        assert_eq!(all.len(), 71);
+        assert_eq!(all.len(), 72);
         for t in &all {
             let name = constructor_name(t);
             let back = constant_constructor_of_name(name).unwrap();

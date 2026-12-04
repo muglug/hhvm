@@ -290,7 +290,10 @@ pub(crate) fn synth_function_type_help(
                             let fun_ty = {
                                 let (err_opt, fun_ty) =
                                     crate::typing_phase::localize_fun_type_no_subst(
-                                        &fun_ty, env, false,
+                                        &fun_ty,
+                                        env,
+                                        &method_name.0,
+                                        false,
                                     );
                                 if let Some(err) = &err_opt {
                                     typing_error_utils::add_typing_error(err, env)

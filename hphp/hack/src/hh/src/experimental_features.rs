@@ -76,7 +76,6 @@ mod tests {
     }
 
     /// Every name of OCaml's `feature_name_map` and `feature_status_map`
-    /// (`FeatureName` has 51 constructors too).
     #[test]
     fn all_names_of_the_ocaml_maps() {
         let names = [
@@ -192,7 +191,7 @@ mod tests {
         for (name, feature) in names {
             assert_eq!(feature_name_from_string(name), Some(feature), "{}", name);
         }
-        assert_eq!(names.len(), 52);
+        assert_eq!(names.len(), 51);
         for (name, status) in [
             ("Unstable", FeatureStatus::Unstable),
             ("Preview", FeatureStatus::Preview),

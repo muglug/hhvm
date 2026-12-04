@@ -31,3 +31,7 @@ pub fn enable_agent_error_format_exposure() {}
 
 /// Does nothing.
 pub fn log_agent_error_format_exposure() {}
+
+pub fn enable_only_default_to_streaming_when_is_tty_exposure(_set_on_command_line: bool) {}
+
+pub fn log_only_default_to_streaming_when_is_tty_exposure(_has_diagnostics: bool) {}

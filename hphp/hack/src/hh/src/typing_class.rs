@@ -11,13 +11,6 @@
 //!   or `unit` read the environment: they take `&Env`. `method_def` is given
 //!   the same environment for every method of a class; it works on the copy
 //!   that `with_timeout` makes.
-//! - `Nast_init_check.class_ env c` (in `class_wellformedness_checks`) is not
-//!   called here: in this port `crate::nast_check::program` runs it on
-//!   every class (without the typing environment), and that function is what
-//!   `Nast_check.def` / `Nast_check.program` are (`typing_check_job.rs`,
-//!   `typing_toplevel.rs`), so calling it here too would report each of its
-//!   errors twice. (`crate::nast_check::nast_init_check` is private, and takes
-//!   a `&Ctx` and an error accumulator of its own.)
 //! - `Diagnostics.add_diagnostic (Naming_error_utils.to_user_diagnostic err
 //!   custom_err_config)` is [`add_naming_error`] (as in `typing_toplevel`).
 //! - In `method_def`, `let m = { m with m_ret = (fst m.m_ret, type_hint') }`
@@ -1387,34 +1380,55 @@ fn class_type_param(env: &mut Env, ct: &[nast::Tparam]) -> Vec<tast::Tparam> {
     tparam_list
 }
 
-/// Check whether the type of a static property (class variable) contains
-/// any generic type parameters. Outside of traits, this is illegal as static
-/// properties are shared across all generic instantiations.
-fn check_no_generic_static_property(env: &Env, tc: &cls::T) {
-    if ast_defs::is_c_trait(cls::kind(tc)) {
-    } else {
-        for (_prop_name, prop) in cls::sprops(tc) {
-            let ty: &DeclTy = LazyLock::force(&prop.ce_type);
-            let var_ty_pos = Pos::from(decl_utils::get_pos(ty));
-            let class_pos = cls::pos(tc);
-            match tutils::contains_generic_decl(ty) {
-                None => {}
-                Some(generic_pos) => {
-                    // If the static property is inherited from another trait, the position may be
-                    // in a different file.
-                    if let Some(generic_pos) =
-                        env::fill_in_pos_filename_if_in_current_decl(env, &generic_pos)
-                    {
-                        add_primary(
-                            env,
-                            primary::T::StaticPropTypeGenericParam {
-                                class_pos,
-                                var_ty_pos,
-                                pos: generic_pos,
-                            },
-                        )
-                    }
+/// A static property's type must agree across the classes and instantiations sharing it.
+fn check_static_property_types(env: &Env, tc: &cls::T) {
+    fn add_error(env: &Env, pos: &PosOrDecl, mk_error: impl FnOnce(Pos) -> primary::T) {
+        if let Some(pos) = env::fill_in_pos_filename_if_in_current_decl(env, pos) {
+            add_primary(env, mk_error(pos));
+        }
+    }
+
+    let tcopt = env::get_tcopt(env);
+    let is_trait = ast_defs::is_c_trait(cls::kind(tc));
+    let ban_lsb_this =
+        typechecker_options::ban_lsb_this_in_generic_classes(tcopt) && !cls::tparams(tc).is_empty();
+    let in_shape_fields = typechecker_options::ban_this_in_non_lsb_static_shape_fields(tcopt);
+    let in_returns = typechecker_options::ban_this_in_non_lsb_static_function_return_types(tcopt);
+    let class_pos = cls::pos(tc);
+    for (_, prop) in cls::sprops(tc) {
+        let ty = LazyLock::force(&prop.ce_type);
+        let declared_here = prop.ce_origin == cls::name(tc);
+        let lsb = typing_defs::get_ce_lsb(&prop);
+        if !lsb && declared_here {
+            if let Some(this_pos) = tutils::find_this_decl(ty, true, in_shape_fields, in_returns) {
+                add_error(env, &this_pos, |pos| primary::T::StaticPropTypeThisNotLsb {
+                    pos,
+                    class_pos: class_pos.clone(),
+                });
+            }
+        }
+        if is_trait {
+            continue;
+        }
+        let var_ty_pos = Pos::from(decl_utils::get_pos(ty));
+        if let Some(generic_pos) = tutils::contains_generic_decl(ty) {
+            add_error(env, &generic_pos, |pos| {
+                primary::T::StaticPropTypeGenericParam {
+                    pos,
+                    var_ty_pos,
+                    class_pos: class_pos.clone(),
                 }
+            });
+        } else if lsb && ban_lsb_this {
+            if let Some(this_pos) = tutils::find_this_decl(ty, false, true, true) {
+                let pos = if declared_here { &this_pos } else { &class_pos };
+                add_error(env, pos, |pos| {
+                    primary::T::StaticPropTypeThisInGenericClass {
+                        pos,
+                        var_ty_pos,
+                        class_pos: class_pos.clone(),
+                    }
+                });
             }
         }
     }
@@ -2421,17 +2435,11 @@ fn class_wellformedness_checks(
     // copied to the use site of a trait.
     let (user_attributes, file_attrs) =
         env::run_with_no_self(env, |env| check_class_attributes(env, c));
-    // `Nast_init_check.class_ env c`: run by `crate::nast_check::program`
-    // (see the documentation of this module), without the typing environment;
-    // when the dependency edges are recorded, the lookups it makes through
-    // the environment in the OCaml are made here, for their edges.
-    if crate::deps::records_dependency_edges(env) {
-        crate::nast_check::nast_init_check::record_dependency_edges(env, c);
-    }
+    crate::nast_check::nast_init_check::class_(env, c);
     check_tests_bypass_visibility_on_internal_class(env, c);
     check_class_type_parameters_add_constraints(env, c, tc);
     check_hint_wellformedness_in_class(env, c, parents);
-    check_no_generic_static_property(env, tc);
+    check_static_property_types(env, tc);
     (user_attributes, file_attrs)
 }
 

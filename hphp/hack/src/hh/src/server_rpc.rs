@@ -32,28 +32,19 @@ use crate::diagnostics::FinalizedDiagnostic;
 use crate::stats;
 use crate::telemetry;
 
-/// [take_max_errors n errors] truncate [errors] so its length is
-/// at most [n].
-///
-/// Returns the truncated errors and the dropped error count.
-fn take_max_errors(
-    max_errors: Option<isize>,
-    error_list: Vec<FinalizedDiagnostic>,
-) -> (Vec<FinalizedDiagnostic>, isize) {
-    match max_errors {
-        Some(max_errors) => {
-            // `List.split_n error_list max_errors` (a count of 0 or less
-            // keeps nothing).
-            let mut error_list = error_list;
-            let n = std::cmp::max(0, max_errors) as usize;
-            let dropped_errors = if n < error_list.len() {
-                error_list.split_off(n)
-            } else {
-                vec![]
-            };
-            (error_list, dropped_errors.len() as isize)
-        }
-        None => (error_list, 0),
+fn take_max_diagnostics(
+    max_diagnostics: Option<isize>,
+    diagnostics: Vec<FinalizedDiagnostic>,
+) -> server_status::Diagnostics {
+    let (error_count, warning_count) = crate::diagnostics::count_errors_and_warnings(&diagnostics);
+    let mut visible_diagnostics = diagnostics;
+    if let Some(limit) = max_diagnostics {
+        visible_diagnostics.truncate(limit.max(0) as usize);
+    }
+    server_status::Diagnostics {
+        error_list: visible_diagnostics,
+        error_count,
+        warning_count,
     }
 }
 
@@ -101,12 +92,12 @@ pub fn handle(
     let _ = metadata;
     match cmd {
         T::Status {
-            max_errors,
+            max_errors: max_diagnostics,
             error_filter,
         } => {
             log_check_response(&env);
-            let (error_list, dropped_count) = take_max_errors(
-                max_errors,
+            let diagnostics = take_max_diagnostics(
+                max_diagnostics,
                 filter_diagnostics::filter(&error_filter, crate::diagnostics::sort_and_finalize(env.diagnostics.clone())),
             );
             let liveness = if is_stale {
@@ -128,8 +119,7 @@ pub fn handle(
                 env,
                 CommandResult::Status(server_status::T {
                     liveness,
-                    error_list,
-                    dropped_count,
+                    diagnostics,
                     last_recheck_stats,
                     file_watcher_clock,
                 }),
@@ -137,7 +127,7 @@ pub fn handle(
         }
         T::StatusSingle {
             file_names,
-            max_errors,
+            max_errors: max_diagnostics,
             error_filter,
             preexisting_warnings,
             return_expanded_tast,
@@ -151,7 +141,7 @@ pub fn handle(
             };
             let _ = preexisting_warnings;
             let ctx = crate::provider_utils::ctx_from_server_env(&env);
-            let (errors, tasts) = {
+            let (diagnostics, tasts) = {
                 let use_cached_diagnostics = genv.local_config.status_single_use_cached_diagnostics;
                 let uses_partial_typecheck = genv.local_config.enable_type_check_filter_files
                     || genv.local_config.workload_quantile.is_some();
@@ -179,7 +169,7 @@ pub fn handle(
                     ),
                 }
             };
-            let errors = take_max_errors(max_errors, crate::diagnostics::sort_and_finalize(errors));
+            let diagnostics = take_max_diagnostics(max_diagnostics, crate::diagnostics::sort_and_finalize(diagnostics));
             // Unforced lazy values are closures which make serialization over RPC fail.
             // (Here the TASTs do not cross the socket: what the client prints
             // of them does, `typing_show::show_tasts`.)
@@ -203,7 +193,7 @@ pub fn handle(
             } else {
                 None
             };
-            (env, CommandResult::StatusSingle((errors, tasts)))
+            (env, CommandResult::StatusSingle((diagnostics, tasts)))
         }
         T::LogErrors {
             files,
@@ -324,7 +314,6 @@ pub fn handle(
                         so::Kind::Property(so::ReceiverClass::ClassName(c_name.clone()), member.clone()),
                         "",
                     ));
-                    l.extend(get_def_opt(so::Kind::XhpLiteralAttr(c_name.clone(), member.clone()), ""));
                     l.extend(get_def_opt(
                         so::Kind::ClassConst(so::ReceiverClass::ClassName(c_name.clone()), member.clone()),
                         "",

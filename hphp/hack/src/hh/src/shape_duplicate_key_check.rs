@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 
 use bstr::BString;
 use oxidized::aast;
+use oxidized::aast_visitor::Node;
+use oxidized::aast_visitor::Visitor;
 use oxidized::ast_defs;
 use oxidized::ast_defs::ShapeFieldName;
 use oxidized::custom_error_config::CustomErrorConfig;
@@ -18,11 +20,9 @@ use oxidized::message::Message;
 use oxidized::naming_error::NamingError;
 use oxidized::pos::Pos;
 use oxidized::shape_map::ShapeField;
-use oxidized::typing_defs::ClassConstKind;
+use oxidized::typing_defs_core::ShapeKeyValue;
 
-use crate::decl_entry;
 use crate::diagnostics;
-use crate::markdown_lite;
 use crate::naming_error_utils;
 use crate::pos_or_decl;
 use crate::tast;
@@ -30,11 +30,10 @@ use crate::tast_env;
 use crate::tast_env::Env;
 use crate::tast_visitor;
 use crate::typechecker_options;
-use crate::typing_defs::const_value;
-use crate::utils;
+use crate::typing_defs_core::t_shape_field;
 
 /// `Runtime_value_map`
-type RuntimeValueMap<V> = BTreeMap<const_value::ConcreteValue, V>;
+type RuntimeValueMap<V> = BTreeMap<ShapeKeyValue, V>;
 
 fn symbolic_name_pos(symbolic_name: &ShapeFieldName) -> &Pos {
     match symbolic_name {
@@ -55,58 +54,30 @@ fn symbolic_name_span(symbolic_name: &ShapeFieldName) -> Pos {
     }
 }
 
-// Keep in sync with hackc's [hhbc::ClassName::mangle] in [hackc/hhbc/id.rs],
-// including [hhbc_string_utils::mangle] and [hhbc_string_utils::mangle_xhp_id]
-// in [hackc/utils/string_utils.rs].
-fn runtime_class_name(class_name: &str) -> String {
-    let class_name = utils::strip_ns(class_name);
-    let (namespace, name) = match class_name.rsplit_once('\\') {
-        Some((namespace, name)) => (format!("{}\\", namespace), name),
-        None => (String::new(), class_name),
-    };
-    let name = match name.strip_prefix(':') {
-        Some(name) => format!("xhp_{}", name.replace(':', "__").replace('-', "_")),
-        None => name.to_string(),
-    };
-    namespace + &name
-}
-
-fn resolve_runtime_value(
-    env: &Env,
-    symbolic_name: &ShapeFieldName,
-) -> Option<const_value::ConcreteValue> {
-    match symbolic_name {
-        ShapeFieldName::SFlitStr((_, value)) => {
-            Some(const_value::ConcreteValue::SKVString(value.to_string()))
-        }
-        ShapeFieldName::SFclassname(ast_defs::Id(_, class_name)) => {
-            let _ = tast_env::get_class(env, class_name);
-            Some(const_value::ConcreteValue::SKVString(runtime_class_name(
-                class_name,
-            )))
-        }
-        ShapeFieldName::SFclassConst(ast_defs::Id(_, class_name), (_, member_name)) => {
-            (match tast_env::get_class(env, class_name) {
-                decl_entry::T::Found(cls) => tast_env::get_const(env, &cls, member_name),
-                decl_entry::T::DoesNotExist | decl_entry::T::NotYetAvailable => None,
-            })
-            .and_then(|const_| match const_.kind {
-                ClassConstKind::CCAbstract(_) => None,
-                ClassConstKind::CCConcrete => {
-                    const_value::concrete_value(member_name, &const_.value)
-                }
-            })
-        }
+fn resolve_runtime_value(env: &Env, name: &ShapeFieldName) -> Option<ShapeKeyValue> {
+    // The parser keeps the invalid C::class in the AST. Its typed key would
+    // be indistinguishable from the valid nameof C.
+    if matches!(name, ShapeFieldName::SFclassConst(_, (_, member)) if member == "class") {
+        return None;
     }
+    crate::typing_shape_key::runtime_value(
+        env,
+        &t_shape_field::of_ast(|p| pos_or_decl::of_raw_pos(p.clone()), name),
+    )
 }
 
 fn report_duplicate_symbolic_name(
     _custom_err_config: &CustomErrorConfig,
     symbolic_name: &ShapeFieldName,
+    first_symbolic_name: &ShapeFieldName,
 ) {
-    let diagnostic = naming_error_utils::to_user_diagnostic(NamingError::FieldNameAlreadyBound(
+    let mut diagnostic = naming_error_utils::to_user_diagnostic(NamingError::FieldNameAlreadyBound(
         symbolic_name_pos(symbolic_name).clone(),
     ));
+    diagnostic.reasons = vec![Message(
+        pos_or_decl::of_raw_pos(symbolic_name_pos(first_symbolic_name).clone()),
+        BString::from("The conflicting shape field is here"),
+    )];
     diagnostics::add_diagnostic(diagnostic)
 }
 
@@ -114,24 +85,25 @@ fn report_duplicate_runtime_value(
     custom_err_config: &CustomErrorConfig,
     symbolic_name: &ShapeFieldName,
     first_symbolic_name: &ShapeFieldName,
-    runtime_value: &const_value::ConcreteValue,
+    runtime_value: &ShapeKeyValue,
 ) {
     if ShapeField(symbolic_name.clone()) == ShapeField(first_symbolic_name.clone()) {
-        report_duplicate_symbolic_name(custom_err_config, symbolic_name)
+        report_duplicate_symbolic_name(custom_err_config, symbolic_name, first_symbolic_name)
     } else {
-        let runtime_value_text = match runtime_value {
-            const_value::ConcreteValue::SKVInt(value)
-            | const_value::ConcreteValue::SKVString(value) => value,
-        };
+        let mut reason = BString::from("This field has the same runtime key `");
+        match runtime_value {
+            ShapeKeyValue::SKVInt(value) => {
+                reason.extend_from_slice(value.0.to_string().as_bytes())
+            }
+            ShapeKeyValue::SKVString(value) => reason.extend_from_slice(value),
+        }
+        reason.push(b'`');
         let mut diagnostic = naming_error_utils::to_user_diagnostic(
             NamingError::FieldNameAlreadyBound(symbolic_name_span(symbolic_name)),
         );
         diagnostic.reasons = vec![Message(
             pos_or_decl::of_raw_pos(symbolic_name_span(first_symbolic_name)),
-            BString::from(format!(
-                "This field has the same runtime key {}",
-                markdown_lite::md_codify(runtime_value_text)
-            )),
+            reason,
         )];
         diagnostics::add_diagnostic(diagnostic)
     }
@@ -140,19 +112,14 @@ fn report_duplicate_runtime_value(
 fn check_duplicates(env: &Env, symbolic_names: Vec<&ShapeFieldName>) {
     let tcopt = tast_env::get_tcopt(env);
     let custom_err_config = typechecker_options::custom_error_config(tcopt);
-    let check_runtime_values = typechecker_options::check_duplicate_runtime_shape_keys(tcopt);
     let mut seen_symbolic_names: BTreeSet<ShapeField> = BTreeSet::new();
     let mut seen_runtime_values: RuntimeValueMap<&ShapeFieldName> = RuntimeValueMap::new();
     for symbolic_name in symbolic_names {
-        let runtime_value = if check_runtime_values {
-            resolve_runtime_value(env, symbolic_name)
-        } else {
-            None
-        };
+        let runtime_value = resolve_runtime_value(env, symbolic_name);
         match runtime_value {
             None => {
-                if seen_symbolic_names.contains(&ShapeField(symbolic_name.clone())) {
-                    report_duplicate_symbolic_name(&custom_err_config, symbolic_name)
+                if let Some(first) = seen_symbolic_names.get(&ShapeField(symbolic_name.clone())) {
+                    report_duplicate_symbolic_name(&custom_err_config, symbolic_name, &first.0)
                 }
             }
             Some(runtime_value) => match seen_runtime_values.get(&runtime_value) {
@@ -171,6 +138,30 @@ fn check_duplicates(env: &Env, symbolic_names: Vec<&ShapeFieldName>) {
     }
 }
 
+struct DestructureVisitor;
+
+impl<'a> Visitor<'a> for DestructureVisitor {
+    type Params = tast_visitor::IterParams;
+
+    fn object(&mut self) -> &mut dyn Visitor<'a, Params = Self::Params> {
+        self
+    }
+
+    crate::tast_visitor::iter_methods!('a);
+
+    fn visit_destructure_shape(
+        &mut self,
+        env: &mut Env,
+        shape_pat: &'a tast::DestructureShape,
+    ) -> tast_visitor::Res {
+        check_duplicates(
+            env,
+            shape_pat.fields.iter().map(|field| &field.name).collect(),
+        );
+        shape_pat.recurse(env, self)
+    }
+}
+
 struct Handler;
 
 impl<'a> tast_visitor::Handler<'a> for Handler {
@@ -185,6 +176,12 @@ impl<'a> tast_visitor::Handler<'a> for Handler {
                     })
                     .collect();
                 check_duplicates(env, symbolic_names)
+            }
+            aast::Expr(_, _, aast::Expr_::DestructureShape(shape)) => {
+                DestructureVisitor.visit_destructure_shape(&mut env.clone(), shape).unwrap()
+            }
+            aast::Expr(_, _, aast::Expr_::DestructureTuple(tuple)) => {
+                DestructureVisitor.visit_destructure_tuple(&mut env.clone(), tuple).unwrap()
             }
             _ => {}
         }

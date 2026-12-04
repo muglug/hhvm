@@ -65,10 +65,9 @@ pub struct Result {
 /// produce hundreds of thousands, so they go to a file as they are found and
 /// the result carries only the summary.
 ///
-/// Which file depends on what the caller asked for: [--isolation-output] names
-/// one, and for [--json] without it the client makes a temporary file, prints
-/// it and removes it — so reaching stdout costs no more memory than reaching a
-/// file.
+/// The client names a file for every query whose clusters it wants, whether the
+/// caller named it with `--isolation-clusters-file` or the client made it. A
+/// query that only needs the counts can discard the clusters.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClustersDestination {
     /// Written here as they are produced, one JSON object per line.
