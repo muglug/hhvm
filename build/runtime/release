@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Invoked by a serialized tag workflow using the build project's AWS role.
+set -euo pipefail
+[[ "$GITHUB_REF_NAME" =~ ^flags-runtime-v[1-9][0-9]{0,8}$ ]]
+commit=$(git rev-parse 'HEAD^{commit}')
+relation=$(gh api "repos/$GITHUB_REPOSITORY/compare/$commit...master" --jq .status)
+[[ "$relation" == identical || "$relation" == ahead ]]
+[[ "$commit" =~ ^[0-9a-f]{40}$ && "$RUNTIME_REGISTRY_ACCOUNT" =~ ^[0-9]{12}$ ]]
+lookup() {
+  aws ecr describe-images --registry-id "$RUNTIME_REGISTRY_ACCOUNT" --repository-name flags-hhvm \
+    --image-ids "imageTag=git-$commit" --query 'imageDetails[0].imageDigest' --output text
+}
+if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
+  if ! grep -q '(ImageNotFoundException)' "$RUNNER_TEMP/ecr-error"; then
+    cat "$RUNNER_TEMP/ecr-error" >&2
+    exit 1
+  fi
+  project=flags-hhvm-runtime
+  id=$(aws codebuild start-build --project-name "$project" --source-version "$commit" \
+    --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
+  echo "AWS CodeBuild: $id"
+  while true; do
+    status=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].buildStatus' --output text)
+    case "$status" in
+      SUCCEEDED) break ;;
+      IN_PROGRESS) sleep 45 ;;
+      *) echo "Build $id ended with $status" >&2; exit 1 ;;
+    esac
+  done
+  digest=$(lookup)
+fi
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+echo "commit=$commit" >> "$GITHUB_OUTPUT"
+echo "digest=$digest" >> "$GITHUB_OUTPUT"
