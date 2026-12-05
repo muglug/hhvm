@@ -1,4 +1,4 @@
-"""Check the monthly CodeBuild allowance while the release workflow holds its concurrency lock."""
+"""Check the monthly builder allowance while the release workflow holds its concurrency lock."""
 
 import json
 import os
@@ -29,6 +29,12 @@ def main(project):
     count = previous.get(now.strftime("%Y-%m"), 0)
     if type(count) is not int or not 0 <= count <= MONTHLY_LIMIT:
         sys.exit("Invalid count of attempts in the previous AWS account.")
+    streams = json.loads(subprocess.check_output([
+        "aws", "logs", "describe-log-streams", "--log-group-name", "/hhvm/runtime/attempts",
+        "--log-stream-name-prefix", now.strftime("%Y-%m/"), "--max-items", str(MONTHLY_LIMIT),
+        "--output", "json",
+    ], text=True))
+    count += len(streams["logStreams"])
     if recent:
         builds = codebuild("batch-get-builds", "--ids", *recent)["builds"]
         if {build["id"] for build in builds} != set(recent):

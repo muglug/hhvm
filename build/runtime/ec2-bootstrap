@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+systemd-run --unit=hhvm-build-timeout --on-active=3h /usr/bin/systemctl poweroff
+exec > >(tee -a /var/log/hhvm-build.log) 2>&1
+finish() {
+  rc=$?
+  trap - EXIT
+  echo "HHVM build finished with exit code $rc at $(date -u --iso-8601=seconds)"
+  sync
+  sleep 12
+  systemctl poweroff
+  exit "$rc"
+}
+trap finish EXIT
+export DEBIAN_FRONTEND=noninteractive AWS_DEFAULT_REGION=us-east-2 AWS_PAGER=''
+revision=@REVISION@
+registry=@REGISTRY@
+tag="$registry/hhvm-runtime:git-$revision"
+echo "Building $revision on $(uname -m) with $(nproc) vCPUs"
+test "$(uname -m)" = aarch64
+test "$(nproc)" = 32
+cd /var/tmp
+curl -fsSL --retry 5 -o cw.deb https://amazoncloudwatch-agent-us-east-2.s3.us-east-2.amazonaws.com/ubuntu/arm64/latest/amazon-cloudwatch-agent.deb
+dpkg -i cw.deb
+cat > /var/tmp/cw.json <<'JSON'
+{"logs":{"force_flush_interval":2,"logs_collected":{"files":{"collect_list":[{"file_path":"/var/log/hhvm-build.log","log_group_name":"/hhvm/runtime/ec2","log_stream_name":"{instance_id}"}]}}}}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/var/tmp/cw.json -s
+apt-get -o Acquire::Retries=4 update -qq
+apt-get -o Acquire::Retries=4 install -y --no-install-recommends docker.io docker-buildx git unzip
+systemctl start docker
+curl -fsSL --retry 5 -o awscli.zip https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip
+unzip -q awscli.zip
+./aws/install
+mkdir -p /var/tmp/hhvm
+cd /var/tmp/hhvm
+git init -q
+git remote add origin https://github.com/muglug/hhvm.git
+git fetch --quiet --depth 1 origin "$revision"
+git checkout --quiet --detach FETCH_HEAD
+test "$(git rev-parse HEAD)" = "$revision"
+export RUNTIME_REVISION="$revision" RUNTIME_REPOSITORY_URI="$registry/hhvm-runtime" HHVM_OSS_JOBS=32
+build/runtime/build-image
+echo "Published $tag"
