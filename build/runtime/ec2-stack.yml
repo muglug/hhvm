@@ -1,0 +1,133 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Parameters:
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  Subnet:
+    Type: AWS::EC2::Subnet::Id
+  Image:
+    Type: AWS::EC2::Image::Id
+Resources:
+  Network:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Outbound-only HHVM build worker
+      VpcId: !Ref Vpc
+  Log:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /hhvm/runtime/ec2
+      RetentionInDays: 14
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PublishRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action: ['ecr:BatchCheckLayerAvailability','ecr:BatchGetImage','ecr:CompleteLayerUpload','ecr:GetDownloadUrlForLayer','ecr:InitiateLayerUpload','ecr:PutImage','ecr:UploadLayerPart']
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/hhvm-runtime'
+              - Effect: Allow
+                Action: ['logs:CreateLogStream','logs:PutLogEvents']
+                Resource: !GetAtt Log.Arn
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+  Template:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: hhvm-runtime-arm64
+      LaunchTemplateData:
+        ImageId: !Ref Image
+        InstanceType: c8g.8xlarge
+        IamInstanceProfile: {Name: !Ref Profile}
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            DeleteOnTermination: true
+            AssociatePublicIpAddress: true
+            SubnetId: !Ref Subnet
+            Groups: [!GetAtt Network.GroupId]
+        MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1
+            Ebs: {VolumeType: gp3, VolumeSize: 120, Encrypted: true, DeleteOnTermination: true}
+        InstanceInitiatedShutdownBehavior: terminate
+  Attempts:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /hhvm/runtime/attempts
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 14400
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'}
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: {'token.actions.githubusercontent.com:aud': sts.amazonaws.com}
+              StringLike: {'token.actions.githubusercontent.com:sub': 'repo:muglug/hhvm:ref:refs/tags/hhvm-runtime-v*'}
+      Policies:
+        - PolicyName: RuntimeRelease
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt Role.Arn
+                Condition:
+                  StringEquals: {iam:PassedToService: ec2.amazonaws.com}
+              - Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                Condition:
+                  ArnEquals: {ec2:LaunchTemplate: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${Template}'}
+                  StringEquals: {ec2:InstanceType: c8g.8xlarge, 'aws:RequestTag/Project': hhvm-runtime}
+              - Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${Template}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}::image/${Image}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${Network.GroupId}'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*'
+                  - !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*'
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                Condition:
+                  StringEquals: {ec2:CreateAction: RunInstances}
+              - Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+                Condition:
+                  StringEquals: {'ec2:ResourceTag/Project': hhvm-runtime}
+              - Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+              - Effect: Allow
+                Action: ['logs:CreateLogStream','logs:DescribeLogStreams']
+                Resource: !GetAtt Attempts.Arn
+              - Effect: Allow
+                Action: ['codebuild:ListBuildsForProject','codebuild:BatchGetBuilds']
+                Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/hhvm-runtime'
+              - Effect: Allow
+                Action: ecr:DescribeImages
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/hhvm-runtime'
+Outputs:
+  Profile: {Value: !Ref Profile}
+  Group: {Value: !GetAtt Network.GroupId}
+  ReleaseRoleArn: {Value: !GetAtt ReleaseRole.Arn}

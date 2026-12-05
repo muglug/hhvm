@@ -24,15 +24,25 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
   else
     python3 build/runtime/check-build-limit.py "$project"
   fi
-  id=$(aws codebuild start-build --project-name "$project" --source-version "$commit" \
-    --timeout-in-minutes-override 180 --idempotency-token "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --query build.id --output text)
-  echo "AWS CodeBuild: $id"
+  # The release workflow serializes reservations and launches across tags.
+  attempt="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  aws logs create-log-stream --log-group-name /hhvm/runtime/attempts \
+    --log-stream-name "$(date -u +%Y-%m)/$attempt"
+  registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+  sed -e "s/@REVISION@/$commit/g" -e "s/@REGISTRY@/$registry/g" build/runtime/ec2-bootstrap > "$RUNNER_TEMP/bootstrap"
+  id=$(aws ec2 run-instances --launch-template 'LaunchTemplateName=hhvm-runtime-arm64,Version=$Latest' \
+    --client-token "$attempt" --count 1 --user-data "file://$RUNNER_TEMP/bootstrap" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=hhvm-runtime},{Key=Name,Value=$GITHUB_REF_NAME}]" \
+    --query 'Instances[0].InstanceId' --output text)
+  echo "EC2 worker: $id (CloudWatch /hhvm/runtime/ec2, stream $id)"
+  trap 'aws ec2 terminate-instances --instance-ids "$id" >/dev/null' EXIT
+  aws ec2 wait instance-exists --instance-ids "$id"
   while true; do
-    status=$(aws codebuild batch-get-builds --ids "$id" --query 'builds[0].buildStatus' --output text)
-    case "$status" in
-      SUCCEEDED) break ;;
-      IN_PROGRESS) sleep 45 ;;
-      *) echo "Build $id ended with $status" >&2; exit 1 ;;
+    state=$(aws ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+    case "$state" in
+      pending|running) sleep 30 ;;
+      shutting-down|terminated) break ;;
+      *) echo "Unexpected worker state $state" >&2; exit 1 ;;
     esac
   done
   digest=$(lookup)
