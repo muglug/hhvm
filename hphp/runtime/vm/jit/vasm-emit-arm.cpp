@@ -990,6 +990,20 @@ void Vgen::patch(Venv& env) {
     );
     patchTarget32(literalAddr, target);
   }
+
+  // This is the last step that writes code, so publish all of it now.
+  //
+  // ~Vgen() synchronizes the instruction cache after every instruction, but
+  // emitVeneers() and handleLiterals() then rewrite some of those instructions
+  // in place (a near literal load is emitted as `LDR <reg>, +0` and only later
+  // pointed at its literal) and append veneers without synchronizing again.
+  // For code emitted straight into the TC, such as service request stubs,
+  // another core can fetch the cache line in between -- it only has to run a
+  // neighboring stub -- and later execute the stale instruction.  A stale
+  // `LDR <reg>, +0` loads its own encoding and branches to it.
+  for (auto const& area : env.text.areas()) {
+    area.code.sync(area.start);
+  }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
