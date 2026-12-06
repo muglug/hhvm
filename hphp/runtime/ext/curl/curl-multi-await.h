@@ -1,5 +1,8 @@
 #pragma once
 
+#include <memory>
+#include <vector>
+
 #include "hphp/runtime/ext/asio/asio-external-thread-event.h"
 #include "hphp/runtime/ext/curl/curl-multi-resource.h"
 
@@ -11,7 +14,7 @@ struct CurlTimeoutHandler;
 
 struct CurlMultiAwait : AsioExternalThreadEvent {
   CurlMultiAwait(req::ptr<CurlMultiResource> multi, double timeout);
-  ~CurlMultiAwait();
+  ~CurlMultiAwait() override;
 
   void unserialize(TypedValue& c) override;
 
@@ -21,13 +24,12 @@ struct CurlMultiAwait : AsioExternalThreadEvent {
   void setFinished(int fd);
 
   void addHandle(int fd, int events);
-  int addLowHandles(req::ptr<CurlMultiResource> multi);
-  int addHighHandles(req::ptr<CurlMultiResource> multi);
+  void addLowHandles(req::ptr<CurlMultiResource> multi);
+  void addHighHandles(req::ptr<CurlMultiResource> multi);
 
-  req::shared_ptr<CurlTimeoutHandler> m_timeout;
-  req::vector<req::shared_ptr<CurlEventHandler>> m_handlers;
+  std::unique_ptr<CurlTimeoutHandler> m_timeout;
+  std::vector<std::unique_ptr<CurlEventHandler>> m_handlers;
   int m_result{-1};
-  bool m_finished{false};
 };
 
 /////////////////////////////////////////////////////////////////////////////

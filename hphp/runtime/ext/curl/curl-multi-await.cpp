@@ -1,6 +1,5 @@
 #include "hphp/runtime/ext/curl/curl-multi-await.h"
 
-#include "hphp/runtime/base/array-iterator.h"
 #include "hphp/runtime/ext/curl/curl-resource.h"
 #include "hphp/runtime/ext/asio/socket-event.h"
 
@@ -11,10 +10,15 @@ namespace HPHP {
 // CurlEventHandler
 
 struct CurlEventHandler : AsioEventHandler {
-  CurlEventHandler(AsioEventBase* base, int fd, CurlMultiAwait* cma):
-    AsioEventHandler(base, folly::NetworkSocket::fromFd(fd)),
+  CurlEventHandler(int fd, int events, CurlMultiAwait* cma):
     m_curlMultiAwait(cma),
-    m_fd(fd) {}
+    m_fd(fd),
+    m_events(events) {}
+
+  bool start(AsioEventBase* base) {
+    initHandler(base, folly::NetworkSocket::fromFd(m_fd));
+    return registerHandler(m_events);
+  }
 
   void handlerReady(uint16_t /*events*/) noexcept override {
     m_curlMultiAwait->setFinished(m_fd);
@@ -25,14 +29,14 @@ struct CurlEventHandler : AsioEventHandler {
  private:
   CurlMultiAwait* m_curlMultiAwait;
   int m_fd;
+  int m_events;
 };
 
 /////////////////////////////////////////////////////////////////////////////
 // CurlTimeoutHandler
 
 struct CurlTimeoutHandler : AsioTimeoutHandler {
-  CurlTimeoutHandler(AsioEventBase* base, CurlMultiAwait* cma):
-    AsioTimeoutHandler(base), m_curlMultiAwait(cma) {}
+  explicit CurlTimeoutHandler(CurlMultiAwait* cma): m_curlMultiAwait(cma) {}
 
   void timeoutExpired() noexcept override {
     m_curlMultiAwait->setFinished(-1);
@@ -48,37 +52,44 @@ struct CurlTimeoutHandler : AsioTimeoutHandler {
 
 CurlMultiAwait::CurlMultiAwait(req::ptr<CurlMultiResource> multi,
                                double timeout) {
- if ((addLowHandles(multi) + addHighHandles(multi)) == 0) {
-    // Nothing to do
+  addLowHandles(multi);
+  addHighHandles(multi);
+  if (m_handlers.empty()) {
     markAsFinished();
     return;
   }
 
-  // Add optional timeout
   int64_t timeout_ms = timeout * 1000;
   if (timeout_ms > 0) {
-    auto asio_event_base = getSingleton<AsioEventBase>();
-    m_timeout = req::make_shared<CurlTimeoutHandler>(asio_event_base.get(),
-                                                     this);
-
-    asio_event_base->runInEventBaseThreadAndWait([this,timeout_ms] {
-      m_timeout->scheduleTimeout(timeout_ms);
-    });
+    m_timeout = std::make_unique<CurlTimeoutHandler>(this);
   }
+
+  auto const base = getSingleton<AsioEventBase>();
+  base->runInEventBaseThreadAndWait([&] {
+    bool registered = false;
+    for (auto const& handler : m_handlers) {
+      if (handler->start(base.get())) registered = true;
+    }
+    if (!registered) return setFinished(-1);
+    if (m_timeout) {
+      m_timeout->attachEventBase(base.get());
+      m_timeout->scheduleTimeout(timeout_ms);
+    }
+  });
 }
 
 CurlMultiAwait::~CurlMultiAwait() {
-  for (auto handler : m_handlers) {
-    handler->unregisterHandler();
-  }
-  if (m_timeout) {
-    auto asio_event_base = getSingleton<AsioEventBase>();
-    auto to = std::move(m_timeout);
-    asio_event_base->runInEventBaseThreadAndWait([to] {
-      to.get()->cancelTimeout();
+  // setFinished() has normally disarmed everything already.  If the event is
+  // destroyed without finishing, the callbacks still belong to the event-base
+  // thread and have to be torn down there.
+  if (m_handlers.empty() && !m_timeout) return;
+  // Without an event base there is nothing left to unregister from.
+  if (auto const base = getSingleton<AsioEventBase>()) {
+    base->runInEventBaseThreadAndWait([this] {
+      m_handlers.clear();
+      m_timeout.reset();
     });
   }
-  m_handlers.clear();
 }
 
 void CurlMultiAwait::unserialize(TypedValue& c) {
@@ -87,34 +98,29 @@ void CurlMultiAwait::unserialize(TypedValue& c) {
 }
 
 void CurlMultiAwait::setFinished(int fd) {
-  if (m_result < fd) {
-    m_result = fd;
-  }
-  if (!m_finished) {
-    markAsFinished();
-    m_finished = true;
-  }
+  // On the event-base thread, disarm every callback before handing the event
+  // to Asio. markAsFinished() can destroy this immediately after cancellation.
+  m_handlers.clear();
+  m_timeout.reset();
+  m_result = fd;
+  markAsFinished();
 }
 
 void CurlMultiAwait::addHandle(int fd, int events) {
-  auto asio_event_base = getSingleton<AsioEventBase>();
-  auto handler =
-    req::make_shared<CurlEventHandler>(asio_event_base.get(), fd, this);
-  handler->registerHandler(events);
-  m_handlers.push_back(handler);
+  m_handlers.push_back(std::make_unique<CurlEventHandler>(fd, events, this));
 }
 
 // Ask curl_multi for its handles directly
 // This is preferable as we get to know which
 // are blocking on reads, and which on writes.
-int CurlMultiAwait::addLowHandles(req::ptr<CurlMultiResource> multi) {
+void CurlMultiAwait::addLowHandles(req::ptr<CurlMultiResource> multi) {
   fd_set read_fds, write_fds;
-  int max_fd = -1, count = 0;
+  int max_fd = -1;
   FD_ZERO(&read_fds); FD_ZERO(&write_fds);
   if ((CURLM_OK != curl_multi_fdset(multi->get(), &read_fds, &write_fds,
                                     nullptr, &max_fd)) ||
       (max_fd < 0)) {
-    return count;
+    return;
   }
   for (int i = 0 ; i <= max_fd; ++i) {
     int events = 0;
@@ -122,17 +128,14 @@ int CurlMultiAwait::addLowHandles(req::ptr<CurlMultiResource> multi) {
     if (FD_ISSET(i, &write_fds)) events |= AsioEventHandler::WRITE;
     if (events) {
       addHandle(i, events);
-      ++count;
     }
   }
-  return count;
 }
 
 // Check for file descriptors >= FD_SETSIZE
 // which can't be returned in an fdset
 // This is a little hacky, but necessary given cURL's APIs
-int CurlMultiAwait::addHighHandles(req::ptr<CurlMultiResource> multi) {
-  int count = 0;
+void CurlMultiAwait::addHighHandles(req::ptr<CurlMultiResource> multi) {
   for (auto const& ch : multi->getEasyHandles()) {
     long sock;
     auto const code = curl_easy_getinfo(ch->get(), CURLINFO_LASTSOCKET, &sock);
@@ -141,9 +144,7 @@ int CurlMultiAwait::addHighHandles(req::ptr<CurlMultiResource> multi) {
     }
     // No idea which type of event it needs, ask for everything
     addHandle(sock, AsioEventHandler::READ_WRITE);
-    ++count;
   }
-  return count;
 }
 
 
