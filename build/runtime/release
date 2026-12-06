@@ -48,6 +48,7 @@ if ! digest=$(lookup 2>"$RUNNER_TEMP/ecr-error"); then
   digest=$(lookup)
 fi
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+build/runtime/tag-release "$GITHUB_REF_NAME" "$digest"
 image="$account.dkr.ecr.$AWS_REGION.amazonaws.com/hhvm-runtime@$digest"
 jq -n --arg release "$GITHUB_REF_NAME" --arg commit "$commit" --arg image "$image" \
   '{release: $release, commit: $commit, image: $image}' > "$RUNNER_TEMP/hhvm-runtime.json"

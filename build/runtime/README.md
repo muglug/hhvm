@@ -7,7 +7,7 @@ git tag hhvm-runtime-v1 <commit>
 git push origin refs/tags/hhvm-runtime-v1
 ```
 
-The workflow summary and the `hhvm-runtime.json` artifact contain the digest-pinned image URI. ECR also provides the immutable tag `git-<full commit SHA>`. Releasing the same commit again reuses the published image. A consumer with ECR pull access can use the digest in both its compiler and runtime stages.
+The workflow summary and the `hhvm-runtime.json` artifact contain the digest-pinned image URI. ECR keeps immutable `git-<full commit SHA>` and numbered release tags. The highest published release number also has the moving tag `latest`. Consumers can resolve `latest` to a digest when they start their own builds. Releasing the same commit again reuses the published image. A consumer with ECR pull access can use the digest in both its compiler and runtime stages.
 
 ```Dockerfile
 ARG HHVM_IMAGE
@@ -23,7 +23,7 @@ COPY --from=compiler /repo/hhvm.hhbc /app/hhvm.hhbc
 
 ## Infrastructure
 
-The existing `hhvm-runtime` stack owns the private, immutable ECR repository. Deploy `ec2-stack.yml` as `hhvm-ec2-build-worker` in HHVM builds with `CAPABILITY_IAM` and the `Vpc`, `Subnet` and Ubuntu 24.04 ARM64 `Image` parameters. The subnet needs outbound internet. Set the GitHub variables `AWS_REGION` and `HHVM_EC2_RELEASE_ROLE_ARN` (the worker stack’s `ReleaseRoleArn` output). Each consumer also needs ECR pull permissions on its IAM role and the repository policy.
+The existing `hhvm-runtime` stack owns the private ECR repository, where only the `latest` tag can move. Deploy `ec2-stack.yml` as `hhvm-ec2-build-worker` in HHVM builds with `CAPABILITY_IAM` and the `Vpc`, `Subnet` and Ubuntu 24.04 ARM64 `Image` parameters. The subnet needs outbound internet. Set the GitHub variables `AWS_REGION` and `HHVM_EC2_RELEASE_ROLE_ARN` (the worker stack’s `ReleaseRoleArn` output). Grant each consumer ECR pull permissions on its IAM role and include its role ARN in the repository stack’s `ConsumerRoleArns` parameter.
 
 Each new source revision gets a `c8g.8xlarge` with 32 compiler jobs and a 120 GiB encrypted scratch volume. Logs are in `/hhvm/runtime/ec2` under the instance ID. Shutdown terminates the instance and deletes its disk on success, failure, or the three-hour watchdog. The release reuses an existing digest when a commit has already been published.
 

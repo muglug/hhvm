@@ -125,7 +125,7 @@ Resources:
                 Action: ['codebuild:ListBuildsForProject','codebuild:BatchGetBuilds']
                 Resource: !Sub 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/hhvm-runtime'
               - Effect: Allow
-                Action: ecr:DescribeImages
+                Action: ['ecr:DescribeImages','ecr:ListImages','ecr:BatchGetImage','ecr:PutImage']
                 Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/hhvm-runtime'
 Outputs:
   Profile: {Value: !Ref Profile}

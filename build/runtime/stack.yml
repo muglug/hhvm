@@ -1,5 +1,12 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Build and publish the native ARM64 HHVM runtime
+Parameters:
+  ConsumerRoleArns:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: IAM roles in other accounts allowed to pull runtime images
+Conditions:
+  HasConsumers: !Not [!Equals [!Join [',', !Ref ConsumerRoleArns], '']]
 Resources:
   Repository:
     Type: AWS::ECR::Repository
@@ -7,7 +14,19 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       RepositoryName: hhvm-runtime
-      ImageTagMutability: IMMUTABLE
+      RepositoryPolicyText: !If
+        - HasConsumers
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ConsumerPull
+              Effect: Allow
+              Principal: {AWS: !Ref ConsumerRoleArns}
+              Action: ['ecr:BatchCheckLayerAvailability', 'ecr:BatchGetImage', 'ecr:GetDownloadUrlForLayer']
+        - !Ref 'AWS::NoValue'
+      ImageTagMutability: IMMUTABLE_WITH_EXCLUSION
+      ImageTagMutabilityExclusionFilters:
+        - ImageTagMutabilityExclusionFilterType: WILDCARD
+          ImageTagMutabilityExclusionFilterValue: latest
   Logs:
     Type: AWS::Logs::LogGroup
     Properties:
