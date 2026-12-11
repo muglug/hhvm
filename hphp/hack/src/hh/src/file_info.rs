@@ -429,6 +429,13 @@ pub fn equal_pos(p1: &Pos, p2: &Pos) -> bool {
 /// Values originate from calling `hh_hash::hash` on an
 /// `oxidized::shallow_decl_defs::Decl` in Rust and enter OCaml through the
 /// FFI or by loading a previously stored hash.
+pub mod decl_hash_short {
+    pub type T = hh24_types::DeclHashShort;
+    pub fn of_decl_hash(hash: super::decl_hash::T) -> T {
+        hh24_types::DeclHash::from_u64(hash as u64).into()
+    }
+}
+
 pub mod decl_hash {
     pub use oxidized::file_info::decl_hash::DeclHash;
 

@@ -122,7 +122,7 @@ pub struct Input {
 /// `client_ide_init.ml:144-148`, `client_ide_incremental.ml:132-140`.)
 /// `decls` are `decl_parser`'s, in forward lexical order.
 pub fn addenda_of_parse(
-    decls: &[ty::decl::shallow::NamedDecl<crate::ctx::R>],
+    decls: &[ty::decl::shallow::NamedDeclWithHash<crate::ctx::R>],
 ) -> Vec<crate::file_info::SiAddendum> {
     let mut addenda = crate::symbol_index_core::get_si_addenda(decls);
     addenda.reverse();
@@ -134,7 +134,7 @@ pub fn addenda_of_parse(
 /// `direct_decl_service::file_info_of_decls`.)
 pub fn file_info_of_decls(
     path: &crate::relative_path::T,
-    decls: &[ty::decl::shallow::NamedDecl<crate::ctx::R>],
+    decls: &[ty::decl::shallow::NamedDeclWithHash<crate::ctx::R>],
 ) -> crate::file_info::T {
     use std::sync::Arc;
 
@@ -143,11 +143,6 @@ pub fn file_info_of_decls(
     use crate::file_info::Id;
     use crate::file_info::NameType;
     let path = Arc::new(path.clone());
-    let id = |name_type: NameType, name: &str| Id {
-        pos: crate::file_info::Pos::File(name_type, Arc::clone(&path)),
-        name: name.to_string(),
-        decl_hash: None,
-    };
     let mut ids = crate::file_info::Ids {
         funs: vec![],
         classes: vec![],
@@ -158,7 +153,12 @@ pub fn file_info_of_decls(
     // (`decls_to_fileinfo` folds `pfh_decls`, in reverse lexical order,
     // by prepending: the ids are in forward lexical order, as here.)
     for decl in decls {
-        match decl {
+        let id = |name_type: NameType, name: &str| Id {
+            pos: crate::file_info::Pos::File(name_type, Arc::clone(&path)),
+            name: name.to_string(),
+            decl_hash: Some(decl.hash.as_u64() as i64),
+        };
+        match &decl.decl {
             NamedDecl::Class(name, _) => ids.classes.push(id(NameType::Class, name.as_str())),
             NamedDecl::Fun(name, _) => ids.funs.push(id(NameType::Fun, name.as_str())),
             NamedDecl::Typedef(name, _) => {

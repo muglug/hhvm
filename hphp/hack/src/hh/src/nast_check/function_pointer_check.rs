@@ -20,21 +20,7 @@ pub struct Env<'a> {
     is_trait: bool,
 }
 
-/// `Naming_special_names.SpecialFunctions.is_special_function`
-fn is_special_function(name: &str) -> bool {
-    [
-        "\\HH\\classname_to_class",
-        "\\HH\\classname_to_class_strict_isolation_backdoor",
-        "\\exit",
-        "\\HH\\ReifiedGenerics\\get_class_from_type",
-        "\\HH\\global_get",
-        "\\HH\\global_set",
-        "\\HH\\tag_provenance_here",
-        "\\HH\\FIXME\\UNSAFE_CAST",
-        "\\HH\\FIXME\\UNSAFE_NONNULL_CAST",
-    ]
-    .contains(&name)
-}
+use crate::naming_special_names::special_functions::is_special_function;
 
 pub struct FunctionPointerCheck;
 

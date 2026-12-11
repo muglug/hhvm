@@ -72,6 +72,7 @@ fn diff_class_in_changed_file(
 fn compute_class_diffs(
     ctx: &provider_context::T,
     during_init: bool,
+    old_names: &crate::file_info::old_names::T,
     class_names: &versioned_s_set::Diff,
 ) -> Vec<(String, class_diff::T)> {
     let enable_annotation_agnostic_decl_diffing =
@@ -97,7 +98,7 @@ fn compute_class_diffs(
         ));
     }
     let old_classes: s_map::T<Option<Arc<ShallowClass<R>>>> =
-        old_decl_provider::get_old_classes_batch(ctx, during_init, kept);
+        old_decl_provider::get_old_classes_batch(ctx, during_init, old_names, kept);
     let mut new_classes: s_map::T<Option<Arc<ShallowClass<R>>>> = s_map::T::new();
     for name in kept.iter() {
         new_classes.insert(name.clone(), decl_provider::get_shallow_class(ctx, name));
@@ -324,6 +325,7 @@ fn log_changes(changes: &[(String, class_diff::T)]) {
 pub fn compute_changes(
     ctx: &provider_context::T,
     during_init: bool,
+    old_names: &crate::file_info::old_names::T,
     class_names: &versioned_s_set::Diff,
 ) -> Vec<shallow_class_fanout::ChangedClass> {
     hh_logger::log(&format!(
@@ -331,7 +333,7 @@ pub fn compute_changes(
         versioned_s_set::diff_cardinal(class_names)
     ));
 
-    let changes = compute_class_diffs(ctx, during_init, class_names);
+    let changes = compute_class_diffs(ctx, during_init, old_names, class_names);
     log_changes(&changes);
     changes
         .into_iter()
@@ -433,7 +435,7 @@ mod tests {
         let added = class_diff::T::MajorChange(major_change::T::Added);
         let removed = class_diff::T::MajorChange(major_change::T::Removed);
         assert_eq!(
-            compute_class_diffs(&ctx, false, &class_names),
+            compute_class_diffs(&ctx, false, &crate::file_info::old_names::empty(), &class_names),
             vec![
                 ("\\D".to_string(), removed.clone()),
                 ("\\C".to_string(), removed),

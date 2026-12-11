@@ -191,6 +191,12 @@ pub mod expr_dep_ty {
                     let ty = make(r_dep_ty, dep_ty, apply, seen, env, ty.clone());
                     mk((r, Ty_::Toption(ty)))
                 }
+                Ty_::Tnewtype(n, p, _) if n == sn::classes::SUPPORT_DYN
+                    && matches!(&p[..], [ty] if matches!(get_node(ty), Ty_::Tunion(arms)
+                        if matches!(&arms[..], [left, right] if is_dynamic(left) != is_dynamic(right)))) => {
+                    let ty = make(r_dep_ty, dep_ty, apply, seen, env, p[0].clone());
+                    mk((r, Ty_::Tnewtype(n.clone(), vec![ty.clone()], ty)))
+                }
                 Ty_::Tnewtype(n, p, ty) => {
                     let ty = make(r_dep_ty, dep_ty, apply, seen, env, ty.clone());
                     mk((r, Ty_::Tnewtype(n.clone(), p.clone(), ty)))

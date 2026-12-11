@@ -622,7 +622,7 @@ fn split_fields(flds: &TShapeMap<ShapeFieldType>) -> ShapeFieldsSplit {
     // `Ty.TShapeMap.elements flds`
     let mut acc = init;
     for (k, ty) in flds {
-        acc = match &k.0 {
+        acc = match k.declaration() {
             TshapeFieldName::TSFregexGroup(crate::typing_defs_core::PosString(_, n)) => {
                 ShapeFieldsSplit {
                     groups: map_add_exn(&acc.groups, n.as_bytes().to_vec(), ty.clone()),

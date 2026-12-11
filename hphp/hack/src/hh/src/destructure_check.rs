@@ -295,7 +295,7 @@ pub fn walk_tuples(env: &tast_env::Env, ty: &Ty, on_tuple: &mut dyn FnMut(TupleI
 }
 
 pub fn field_name_string(sf_name: &TShapeField) -> String {
-    match &sf_name.0 {
+    match sf_name.declaration() {
         typing_defs::TshapeFieldName::TSFlitStr(typing_defs::PosByteString(_, s)) => {
             format!("'{}'", s)
         }
@@ -319,9 +319,10 @@ pub fn is_under_dynamic(env: &tast_env::Env) -> bool {
     tast::is_under_dynamic_assumptions(env.checked)
 }
 
-/// `Typing_defs.TShapeField.of_ast Pos_or_decl.of_raw_pos`
-fn t_shape_field_of_ast(name: &ast_defs::ShapeFieldName) -> TShapeField {
-    TShapeField(t_shape_field::of_ast(
+/// `Shape_key.of_ast env Pos_or_decl.of_raw_pos`
+fn t_shape_field_of_ast(env: &tast_env::Env, name: &ast_defs::ShapeFieldName) -> TShapeField {
+    TShapeField(crate::typing_shape_key::of_ast(
+        env,
         |p| pos_or_decl::of_raw_pos(p.clone()),
         name,
     ))
@@ -361,7 +362,7 @@ pub fn check_missing_required_fields(
             .iter()
             .filter(|sf_name| {
                 !shape_pat.fields.iter().any(|shape_field| {
-                    t_shape_field::compare(&t_shape_field_of_ast(&shape_field.name).0, &sf_name.0)
+                    t_shape_field::compare(&t_shape_field_of_ast(env, &shape_field.name).0, &sf_name.0)
                         == Ordering::Equal
                 })
             })
@@ -397,7 +398,7 @@ pub fn check_unknown_fields(
     info: &ShapeInfo,
 ) {
     for shape_field in &shape_pat.fields {
-        let sf_name = t_shape_field_of_ast(&shape_field.name);
+        let sf_name = t_shape_field_of_ast(env, &shape_field.name);
         let field_is_known = info
             .all_fields
             .iter()

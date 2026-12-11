@@ -43,6 +43,8 @@ pub mod shape {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ShapeKeyConstValueUnresolvableConstKind {
         Enum,
+        EnumClass,
+        HhiEnum,
         ClassConst,
     }
 
@@ -109,17 +111,6 @@ pub mod shape {
             witness_ty_name: Lazy<String>,
         },
         InvalidShapeRemoveKey(Pos),
-        ShapesKeyExistsAlwaysTrue {
-            pos: Pos,
-            field_name: String,
-            decl_pos: PosOrDecl,
-        },
-        ShapesKeyExistsAlwaysFalse {
-            pos: Pos,
-            field_name: String,
-            decl_pos: PosOrDecl,
-            reason: NothingOrUndefined,
-        },
         ShapesMethodAccessWithNonExistentField {
             pos: Pos,
             field_name: String,

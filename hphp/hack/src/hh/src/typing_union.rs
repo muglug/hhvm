@@ -781,6 +781,8 @@ fn simplify_non_subtype_union(
             );
             Some(mk((r, ty)))
         }
+        (Ty_::Tshape(ShapeType::ShapeSplat(a)), Ty_::Tshape(ShapeType::ShapeSplat(b))) =>
+            union_shape_splats(approx_cancel_neg, env, r, &a.ss_elems, &b.ss_elems),
         (Ty_::Tfun(ft1), Ty_::Tfun(ft2)) => {
             // `union_funs` raises `Dont_simplify` before it does anything, so
             // the environment of the `try` is the current one.
@@ -1238,6 +1240,91 @@ fn union_tylists_w_variances(
 
 /// The OCaml returns the node `Tshape (Shape_simple ...)`, which the callers
 /// make a type with.
+fn union_closed_shape_suffixes(
+    r: &Reason,
+    s1: &ShapeTypeSimple,
+    s2: &ShapeTypeSimple,
+) -> Option<Ty> {
+    if !typing_defs::is_nothing(&s1.unknown_value) || !typing_defs::is_nothing(&s2.unknown_value) {
+        return None;
+    }
+    // The exact union may make just one required field optional.
+    let (small, large) = if s1.fields.len() < s2.fields.len() {
+        (&s1.fields, &s2.fields)
+    } else {
+        (&s2.fields, &s1.fields)
+    };
+    if large.len() != small.len() + 1 {
+        return None;
+    }
+    let mut added = None;
+    for (k, v) in large.iter() {
+        match small.get(k) {
+            Some(w) if v.optional == w.optional && ty_equal(None, &v.ty, &w.ty) => {}
+            None if added.is_none() && !v.optional => added = Some((k, v)),
+            _ => return None,
+        }
+    }
+    let (k, v) = added?;
+    let mut fields = s1.fields.clone();
+    fields.insert(
+        k.clone(),
+        ShapeFieldType {
+            optional: true,
+            ty: v.ty.clone(),
+        },
+    );
+    Some(make_type::closed_shape(r.clone(), fields))
+}
+
+fn union_shape_splats(
+    approx_cancel_neg: bool,
+    env: &mut Env,
+    r: Reason,
+    a: &[Ty],
+    b: &[Ty],
+) -> Option<Ty> {
+    let (tail1, prefix1) = a.split_last()?;
+    let (tail2, prefix2) = b.split_last()?;
+    if prefix1.is_empty()
+        || prefix1.len() != prefix2.len()
+        || !prefix1
+            .iter()
+            .zip(prefix2)
+            .all(|(x, y)| ty_equal(None, x, y))
+    {
+        return None;
+    }
+    let (Ty_::Tshape(ShapeType::ShapeSimple(s1)), Ty_::Tshape(ShapeType::ShapeSimple(s2))) =
+        (get_node(tail1), get_node(tail2))
+    else {
+        return None;
+    };
+    let mut next = env.clone();
+    let tail = union_closed_shape_suffixes(&r, s1, s2).or_else(|| {
+        if !prefix1.iter().any(|ty| utils::is_tyvar_error(&next, ty)) {
+            return None;
+        }
+        let node = union_shapes(
+            approx_cancel_neg,
+            &mut next,
+            (&s1.unknown_value, &s1.fields, get_reason(tail1)),
+            (&s2.unknown_value, &s2.fields, get_reason(tail2)),
+        );
+        Some(mk((r.clone(), node)))
+    })?;
+    let mut ss_elems = prefix1.to_vec();
+    ss_elems.push(tail);
+    let shape = ShapeType::ShapeSplat(crate::typing_defs_core::ShapeTypeSplat { ss_elems });
+    let result = match utils::normalize_shape_type(&mut next, r.clone(), shape) {
+        utils::NormalizeShapeTypeResult::NormalizedShape(s) => mk((r, Ty_::Tshape(s))),
+        utils::NormalizeShapeTypeResult::NormalizedBottom => make_type::nothing(r),
+        utils::NormalizeShapeTypeResult::NormalizedDistributed => return None,
+    };
+    *env = next;
+    Some(result)
+}
+
 fn union_shapes(
     approx_cancel_neg: bool,
     env: &mut Env,

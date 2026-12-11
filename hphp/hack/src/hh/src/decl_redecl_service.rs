@@ -1056,6 +1056,7 @@ pub fn redo_type_decl(
         let changes = shallow_decl_compare::compute_changes(
             ctx,
             during_init,
+            &all_defs.old_names,
             &versioned_s_set::diff(&versioned_s_set::get_classes(&all_defs)),
         );
         invalidate_folded_classes(ctx, bucket_size, get_classes, &changes);
@@ -1189,10 +1190,12 @@ mod tests {
         v
     }
 
-    fn names_of_decls(decls: &[NamedDecl<crate::ctx::R>]) -> file_info::Names {
+    fn names_of_decls(
+        decls: &[ty::decl::shallow::NamedDeclWithHash<crate::ctx::R>],
+    ) -> file_info::Names {
         let mut names = file_info::empty_names();
-        for decl in decls {
-            match decl {
+        for entry in decls {
+            match &entry.decl {
                 NamedDecl::Class(name, _) => names.classes.insert(name.as_str().to_string()),
                 NamedDecl::Fun(name, _) => names.funs.insert(name.as_str().to_string()),
                 NamedDecl::Typedef(name, _) => names.types.insert(name.as_str().to_string()),
@@ -1267,7 +1270,11 @@ mod tests {
             }
         }
 
-        fn parse(&self, name: &str, contents: &str) -> Vec<NamedDecl<crate::ctx::R>> {
+        fn parse(
+            &self,
+            name: &str,
+            contents: &str,
+        ) -> Vec<ty::decl::shallow::NamedDeclWithHash<crate::ctx::R>> {
             self.ctx
                 .decl_parser
                 .parse_with_text(

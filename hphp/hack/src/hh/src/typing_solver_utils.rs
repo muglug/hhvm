@@ -239,9 +239,24 @@ fn remove_tyvar_from_upper_bounds_opt(
     var: tvid::T,
     upper_bounds: &ity_set::T,
 ) -> Option<ity_set::T> {
+    fn is_definitely_not_mixed_fast(env: &mut Env, ty: &Ty) -> bool {
+        let ty = typing_env::expand_type(env, ty.clone());
+        match get_node(&ty) {
+            Ty_::Tclass(..) | Ty_::Ttuple(_) | Ty_::Tshape(_) | Ty_::TvecOrDict(..) => true,
+            Ty_::Tunion(arms) => match arms.as_slice() {
+                [a, b] if crate::typing_defs::is_dynamic(a) => is_definitely_not_mixed_fast(env, b),
+                [a, b] if crate::typing_defs::is_dynamic(b) => is_definitely_not_mixed_fast(env, a),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+    fn is_not_mixed(env: &mut Env, ty: &InternalType) -> bool {
+        matches!(ty, InternalType::LoclType(t) if is_definitely_not_mixed_fast(env, t))
+            || !t_utils::is_mixed_i(env, ty)
+    }
     if upper_bounds.iter().all(remove_tyvar_keeps_bound) {
-        let env: &Env = env;
-        if !upper_bounds.iter().any(|ty| t_utils::is_mixed_i(env, ty)) {
+        if upper_bounds.iter().all(|ty| is_not_mixed(env, ty)) {
             return None;
         }
     }
@@ -251,9 +266,7 @@ fn remove_tyvar_from_upper_bounds_opt(
         acc = ity_set::add(upper_bound, &acc);
     }
     let upper_bounds = acc;
-    let env: &Env = env;
-    let is_not_mixed = |ty: &InternalType| !t_utils::is_mixed_i(env, ty);
-    Some(ity_set::filter(is_not_mixed, &upper_bounds))
+    Some(ity_set::filter(|ty| is_not_mixed(env, ty), &upper_bounds))
 }
 
 /// Remove a type variable from its upper and lower bounds. More precisely,

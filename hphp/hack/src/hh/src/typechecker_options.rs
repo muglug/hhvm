@@ -71,7 +71,9 @@ pub fn set_skip_hierarchy_checks(t: T) -> T {
 }
 
 pub fn must_populate_old_decl_hashes(t: &T) -> bool {
-    t.tco_populate_old_decl_hashes || t.tco_remote_old_decl_fetching_include_non_class
+    t.tco_populate_old_decl_hashes
+        || t.tco_validate_old_decl_hashes
+        || t.tco_remote_old_decl_fetching_include_non_class
 }
 
 pub fn custom_error_config(t: &T) -> CustomErrorConfig {

@@ -1218,6 +1218,59 @@ impl Warning for typing_warning::redundant_require_this_as::T {
     }
 }
 
+impl Warning for typing_warning::shapes_key_exists::T {
+    fn code(&self) -> Codes {
+        match self.kind {
+            typing_warning::shapes_key_exists::Kind::AlwaysTrue => Codes::ShapesKeyExistsAlwaysTrue,
+            typing_warning::shapes_key_exists::Kind::AlwaysFalse(_) => {
+                Codes::ShapesKeyExistsAlwaysFalse
+            }
+        }
+    }
+
+    fn codes() -> Vec<Codes> {
+        vec![
+            Codes::ShapesKeyExistsAlwaysTrue,
+            Codes::ShapesKeyExistsAlwaysFalse,
+        ]
+    }
+
+    fn claim(&self) -> String {
+        format!(
+            "This `Shapes::keyExists()` check is always {}",
+            matches!(
+                self.kind,
+                typing_warning::shapes_key_exists::Kind::AlwaysTrue
+            )
+        )
+    }
+
+    fn reasons(&self) -> Vec<Message<PosOrDecl>> {
+        use typing_warning::shapes_key_exists::Kind::*;
+
+        use crate::typing_error::NothingOrUndefined::*;
+        let field = md_codify(&self.field_name);
+        let mut reasons = vec![message(
+            self.decl_pos.clone(),
+            match &self.kind {
+                AlwaysTrue => format!("The field {field} exists because of this definition"),
+                AlwaysFalse(Undefined) => format!("The field {field} is not defined in this shape"),
+                AlwaysFalse(Nothing(_)) => {
+                    format!("The type of the field {field} in this shape doesn't allow any values")
+                }
+            },
+        )];
+        if let AlwaysFalse(Nothing(reason)) = &self.kind {
+            reasons.extend_from_slice(reason.force());
+        }
+        reasons
+    }
+
+    fn quickfixes(&self) -> Vec<Quickfix<Pos>> {
+        vec![]
+    }
+}
+
 // module Redundant_concurrent
 impl Warning for typing_warning::redundant_concurrent::T {
     fn code(&self) -> Codes {
@@ -1263,7 +1316,7 @@ fn is_type_dependent<X, A>(kind: &typing_warning::Kind<X, A>) -> bool {
         KindTag::RedundantConcurrent => false,
         // Type-dependent: rely on type precision that could differ under
         // dynamic
-        KindTag::IsAsAlways => true,
+        KindTag::ShapesKeyExists | KindTag::IsAsAlways => true,
         KindTag::NonDisjointCheck => true,
         KindTag::CastNonPrimitive => true,
         KindTag::TruthinessTest => true,

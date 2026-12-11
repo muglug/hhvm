@@ -331,6 +331,10 @@ impl<'ast> Visitor<'ast> for ValidateAwait<'_> {
                     // The rest is handled by parser
                     if let Stmt(_, Stmt_::Expr(deref!(expr))) = stmt {
                         self.visit_expr(c, expr)?;
+                        if matches!(&expr.2, Expr_::Assign(a) if a.1 == Some(nast::Bop::QuestionQuestion)) {
+                            self.error(expr.1.clone(), "Conditional assignment cannot be used in concurrent block");
+                            continue;
+                        }
                         match check_await_usage(expr) {
                             Sequential | Error(None) => self.error(expr.1.clone(), IN_CONCURRENT),
                             Error(Some(pos)) => self.error(pos, IN_CONCURRENT),

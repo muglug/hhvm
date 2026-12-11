@@ -11,7 +11,6 @@ use names::FileSummary;
 pub use oxidized::decl_parser_options::DeclParserOptions;
 use oxidized::direct_decl_parser::ParsedFileWithHashes;
 use pos::RelativePath;
-use ty::decl::shallow::NamedDecl;
 use ty::decl::shallow::NamedDeclWithHash;
 use ty::reason::Reason;
 
@@ -45,11 +44,10 @@ impl<R: Reason> DeclParser<R> {
         text: &[u8],
     ) -> anyhow::Result<Vec<NamedDeclWithHash<R>>> {
         let hashed_file = self.parse_impl(path, text);
-        let with_hash = |(name, decl, hash)| NamedDeclWithHash {
-            decl: NamedDecl::from((name, decl)),
-            hash,
-        };
-        Ok(hashed_file.into_iter().map(with_hash).collect())
+        Ok(hashed_file
+            .into_iter()
+            .map(NamedDeclWithHash::from)
+            .collect())
     }
     pub fn parse_and_summarize(
         &self,
@@ -58,11 +56,10 @@ impl<R: Reason> DeclParser<R> {
         let text = self.file_provider.get(path)?;
         let hashed_file = self.parse_impl(path, &text);
         let summary = names::FileSummary::new(&hashed_file);
-        let with_hash = |(name, decl, hash)| NamedDeclWithHash {
-            decl: NamedDecl::from((name, decl)),
-            hash,
-        };
-        let decls = hashed_file.into_iter().map(with_hash).collect();
+        let decls = hashed_file
+            .into_iter()
+            .map(NamedDeclWithHash::from)
+            .collect();
         Ok((decls, summary))
     }
 

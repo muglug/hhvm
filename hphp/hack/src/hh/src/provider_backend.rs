@@ -90,19 +90,19 @@ pub mod decl_cache_entry {
     /// The values (`'a value` of the GADT): the decls of the stores.
     #[derive(Clone, Debug)]
     pub enum Value {
-        Fun(Arc<FunDecl<R>>),
-        Typedef(Arc<TypedefDecl<R>>),
-        Gconst(Arc<ConstDecl<R>>),
-        Module(Arc<ModuleDecl<R>>),
+        Fun(crate::ctx::StoredDecl<FunDecl<R>>),
+        Typedef(crate::ctx::StoredDecl<TypedefDecl<R>>),
+        Gconst(crate::ctx::StoredDecl<ConstDecl<R>>),
+        Module(crate::ctx::StoredDecl<ModuleDecl<R>>),
     }
 
     impl PhysEqual for Value {
         fn phys_equal(&self, other: &Self) -> bool {
             match (self, other) {
-                (Value::Fun(a), Value::Fun(b)) => Arc::ptr_eq(a, b),
-                (Value::Typedef(a), Value::Typedef(b)) => Arc::ptr_eq(a, b),
-                (Value::Gconst(a), Value::Gconst(b)) => Arc::ptr_eq(a, b),
-                (Value::Module(a), Value::Module(b)) => Arc::ptr_eq(a, b),
+                (Value::Fun(a), Value::Fun(b)) => a.phys_equal(b),
+                (Value::Typedef(a), Value::Typedef(b)) => a.phys_equal(b),
+                (Value::Gconst(a), Value::Gconst(b)) => a.phys_equal(b),
+                (Value::Module(a), Value::Module(b)) => a.phys_equal(b),
                 _ => false,
             }
         }
@@ -113,7 +113,7 @@ pub mod decl_cache_entry {
 pub type DeclCache = lfu_cache::Cache<decl_cache_entry::Key, decl_cache_entry::Value>;
 
 /// `Shallow_decl_cache` (keys `Shallow_class_decl name`)
-pub type ShallowDeclCache = lfu_cache::Cache<TypeName, Arc<ShallowClass<R>>>;
+pub type ShallowDeclCache = lfu_cache::Cache<TypeName, crate::ctx::StoredDecl<ShallowClass<R>>>;
 
 /// `Folded_class_cache` (keys `Folded_class_decl name`)
 pub type FoldedClassCache = lfu_cache::Cache<TypeName, Arc<FoldedClass<R>>>;

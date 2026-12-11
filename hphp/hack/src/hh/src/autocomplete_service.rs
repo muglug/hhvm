@@ -663,7 +663,7 @@ fn autocomplete_shape_key(
         let prefix = strip_suffix(id.1);
         let mut add = |name: &typing_defs::t_shape_map::TShapeField| {
             use crate::typing_defs::TshapeFieldName as F;
-            let (code, kind, pos) = match &name.0 {
+            let (code, kind, pos) = match name.declaration() {
                 F::TSFregexGroup(oxidized::typing_defs_core::PosString(pos, str)) => {
                     (str.clone(), SiKind::SILiteral, pos.clone())
                 }
@@ -1556,7 +1556,7 @@ fn shape_string_keys<A>(sm: &typing_defs::t_shape_map::TShapeMap<A>) -> Vec<Stri
     // `TShapeMap.keys` (a fold that conses): in decreasing order.
     sm.keys()
         .rev()
-        .filter_map(|field| match &field.0 {
+        .filter_map(|field| match field.declaration() {
             typing_defs::TshapeFieldName::TSFlitStr(oxidized::typing_defs_core::PosByteString(
                 _,
                 s,

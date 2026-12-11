@@ -27,6 +27,10 @@ impl TShapeField {
     pub fn new(declared: TshapeFieldName) -> Self {
         Self(declared)
     }
+
+    pub fn declaration(&self) -> &TshapeFieldName {
+        &self.0
+    }
 }
 
 /// Ord implementation that ignores pos

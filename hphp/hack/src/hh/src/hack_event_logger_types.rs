@@ -104,6 +104,7 @@ pub struct RolloutFlags {
     /// Include non-class declarations in remote old decl fetching.
     pub remote_old_decl_fetching_include_non_class: bool,
     pub populate_old_decl_hashes: bool,
+    pub validate_old_decl_hashes: bool,
     /// POC: @mojpc2, preserve Rust shallow decls when invalidating folded decls
     pub disable_rust_provider_shallow_decl_invalidation: bool,
     /// Whether user-defined class attributes are ignored when computing fanout.

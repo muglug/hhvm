@@ -2210,15 +2210,15 @@ mod tests {
         );
         assert_eq!(
             printed(false, &err_root()),
-            r#"ERROR: File "/private/tmp/hh-srv/err/a.php", line 4, characters 10-11:
+            r#"WARN: File "/private/tmp/hh-srv/err/a.php", line 8, characters 7-18:
+This `is` check is always `true`. The expression on the left has type `string` which is a subtype of `string`. (Warn[12009])
+
+ERROR: File "/private/tmp/hh-srv/err/a.php", line 4, characters 10-11:
 Invalid return type (Typing[4110])
   File "/private/tmp/hh-srv/err/a.php", line 3, characters 21-26:
   Expected `string`
   File "/private/tmp/hh-srv/err/a.php", line 3, characters 12-14:
   But got `int`
-
-WARN: File "/private/tmp/hh-srv/err/a.php", line 8, characters 7-18:
-This `is` check is always `true`. The expression on the left has type `string` which is a subtype of `string`. (Warn[12009])
 
 "#
         );

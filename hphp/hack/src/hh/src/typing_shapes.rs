@@ -231,21 +231,29 @@ fn check_shape_key_use(
     const_name: &str,
     class_const: &ClassConst,
 ) {
-    if crate::ast_defs::is_c_enum(cls::kind(cls)) {
-        if typing_defs::const_value::concrete_value(const_name, &class_const.value).is_none()
-        {
-            emit_shape_key_const_value_unresolvable(
-                env,
-                pos,
-                class_const.pos.clone().to_oxidized(),
-                utils::strip_ns(class_const.origin.as_str()).to_string(),
-                const_name.to_string(),
-                primary::shape::ShapeKeyConstValueUnresolvableConstKind::Enum,
-            )
+    use primary::shape::ShapeKeyConstValueUnresolvableConstKind::*;
+    let is_enum_class = crate::ast_defs::is_c_enum_class(cls::kind(cls));
+    let kind = if crate::typing_shape_key::is_hhi_enum_member(env, class_const) {
+        HhiEnum
+    } else if crate::ast_defs::is_c_enum(cls::kind(cls)) || is_enum_class {
+        if typing_defs::const_value::concrete_value(const_name, &class_const.value).is_some() {
+            return;
         }
-    } else if let Some(err) = shape_key_attribute_error(pos, cls, const_name, class_const) {
-        typing_error_utils::add_typing_error(&err, env)
-    }
+        if is_enum_class { EnumClass } else { Enum }
+    } else {
+        if let Some(err) = shape_key_attribute_error(pos, cls, const_name, class_const) {
+            typing_error_utils::add_typing_error(&err, env);
+        }
+        return;
+    };
+    emit_shape_key_const_value_unresolvable(
+        env,
+        pos,
+        class_const.pos.clone().to_oxidized(),
+        utils::strip_ns(class_const.origin.as_str()).to_string(),
+        const_name.to_string(),
+        kind,
+    );
 }
 
 pub fn check_trait_self_shape_key<Ex, En>(env: &Env, field: &aast::Expr<Ex, En>) {
@@ -371,15 +379,17 @@ pub fn tshape_field_name_with_ty_err<Ex, En>(
             },
             decl_entry::T::DoesNotExist | decl_entry::T::NotYetAvailable => {}
         }
-        let field_name =
-            t_shape_field::make(TshapeFieldName::TSFclassConst(sid, PosString(yp, y_)));
+        let field_name = crate::typing_shape_key::make(
+            env,
+            TshapeFieldName::TSFclassConst(sid, PosString(yp, y_)),
+        );
         Ok(field_name)
     };
     match field {
-        aast::Expr_::Int(name) => Ok(t_shape_field::make(TshapeFieldName::TSFregexGroup(
+        aast::Expr_::Int(name) => Ok(crate::typing_shape_key::make(env, TshapeFieldName::TSFregexGroup(
             PosString(p, name.clone()),
         ))),
-        aast::Expr_::String(name) => Ok(t_shape_field::make(TshapeFieldName::TSFlitStr(
+        aast::Expr_::String(name) => Ok(crate::typing_shape_key::make(env, TshapeFieldName::TSFlitStr(
             PosByteString(p, name.clone()),
         ))),
         aast::Expr_::ClassConst(cc) => {
@@ -405,14 +415,14 @@ pub fn tshape_field_name_with_ty_err<Ex, En>(
         aast::Expr_::Nameof(cid) => {
             let aast::ClassId(_, _, cid) = &**cid;
             match cid {
-                aast::ClassId_::CI(ast_defs::Id(xp, x)) => Ok(t_shape_field::make(TshapeFieldName::TSFclassConst(
+                aast::ClassId_::CI(ast_defs::Id(xp, x)) => Ok(crate::typing_shape_key::make(env, TshapeFieldName::TSFclassConst(
                     map_pos((xp, x)),
                     PosString(p, "class".to_string()),
                 ))),
                 aast::ClassId_::CIself => {
                     let self_id = resolve_self(env);
                     self_id.map(|sid| {
-                        t_shape_field::make(TshapeFieldName::TSFclassConst(
+                        crate::typing_shape_key::make(env, TshapeFieldName::TSFclassConst(
                             sid,
                             PosString(p, "class".to_string()),
                         ))

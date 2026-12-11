@@ -499,7 +499,7 @@ fn find_my_tests_json_input_of_yojson(
         max_class_parent_steps: int_opt(c.get("max_class_parent_steps"))?,
         parent_max_fanout_files: int_opt(c.get("parent_max_fanout_files"))?,
         non_parent_max_fanout_files: int_opt(c.get("non_parent_max_fanout_files"))?,
-        filter_member_origins: bool_(c.get("filter_member_origins"), true)?,
+        filter_member_origins: bool_(c.get("filter_member_origins"), false)?,
         enclosing_class_all_methods: bool_(c.get("enclosing_class_all_methods"), true)?,
         class_nameof: bool_(c.get("class_nameof"), false)?,
         class_const_traversal: bool_(c.get("class_const_traversal"), false)?,

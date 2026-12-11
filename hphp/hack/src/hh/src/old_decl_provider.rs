@@ -60,59 +60,79 @@ fn fetch_remote_old_decls(ctx: &provider_context::T, during_init: bool) -> bool 
     fetch_remote_old_decl_flag(ctx) && (!only_fetch_remote_old_decl_during_init(ctx) || during_init)
 }
 
-fn fetch_missing_old_classes_remotely(
-    ctx: &provider_context::T,
-    during_init: bool,
-    old_classes: s_map::T<Option<ShallowClassDecl>>,
-) -> s_map::T<Option<ShallowClassDecl>> {
-    if fetch_remote_old_decls(ctx, during_init) {
-        // `S_map.filter (fun _key -> Option.is_none) old_classes |> S_map.keys`
-        let missing: s_map::T<Option<ShallowClassDecl>> = old_classes
-            .iter()
-            .filter(|(_, decl)| decl.is_none())
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let missing_old_classes: Vec<dep::Variant> = s_map::keys(&missing)
-            .into_iter()
-            .map(dep::Variant::Type)
-            .collect();
-        let add_remote_class =
-            |mut acc: s_map::T<Option<ShallowClassDecl>>, decl: NamedDecl<R>| match decl {
-                NamedDecl::Class(name, cls) => {
-                    acc.insert(name.as_str().to_string(), Some(Arc::new(cls)));
-                    acc
-                }
-                NamedDecl::Fun(..)
-                | NamedDecl::Typedef(..)
-                | NamedDecl::Const(..)
-                | NamedDecl::Module(..) => acc,
-            };
-        let remote_old_classes = remote_old_decl_client::fetch_old_decls(ctx, &missing_old_classes)
-            .into_iter()
-            .fold(s_map::T::new(), add_remote_class);
-        s_map::union(
-            Some(&|_key: &String,
-                   decl1: &Option<ShallowClassDecl>,
-                   decl2: &Option<ShallowClassDecl>| {
-                // `Option.first_some decl1 decl2`
-                Some(decl1.clone().or_else(|| decl2.clone()))
-            }),
-            &old_classes,
-            &remote_old_classes,
-        )
-    } else {
-        old_classes
+#[derive(Clone, Debug)]
+enum OldDecl<T> {
+    Available(T),
+    Missing,
+    Rejected,
+}
+
+impl<T> OldDecl<T> {
+    fn into_option(self) -> Option<T> {
+        match self {
+            Self::Available(decl) => Some(decl),
+            Self::Rejected | Self::Missing => None,
+        }
     }
 }
 
-/// `Classes_heap.get_old_batch names` (`Shallow_classes_heap.Classes`).
-fn shallow_classes_heap_get_old_batch(
-    ctx: &provider_context::T,
-    names: &s_set::T,
-) -> s_map::T<Option<ShallowClassDecl>> {
-    ctx.get_old_defs(&classes_only(names))
-        .classes
+fn validate_old_decls<T>(
+    validate: bool,
+    expected_hashes: &s_map::T<Option<file_info::decl_hash::T>>,
+    decls: std::collections::BTreeMap<String, Option<crate::ctx::StoredDecl<T>>>,
+) -> s_map::T<OldDecl<Arc<T>>> {
+    decls
         .into_iter()
+        .map(|(name, stored)| {
+            let result = match stored {
+                None => OldDecl::Missing,
+                Some(stored)
+                    if !validate
+                        || expected_hashes
+                            .get(&name)
+                            .copied()
+                            .flatten()
+                            .map(file_info::decl_hash_short::of_decl_hash)
+                            == Some(stored.hash) =>
+                {
+                    OldDecl::Available(stored.decl)
+                }
+                Some(_) => OldDecl::Rejected,
+            };
+            (name, result)
+        })
+        .collect()
+}
+
+fn fetch_missing_old_classes_remotely(
+    ctx: &provider_context::T,
+    during_init: bool,
+    old_names: &file_info::old_names::T,
+    old_classes: s_map::T<OldDecl<ShallowClassDecl>>,
+) -> s_map::T<Option<ShallowClassDecl>> {
+    let mut old_classes = old_classes;
+    if fetch_remote_old_decls(ctx, during_init) {
+        let deps = old_classes.iter().filter_map(|(name, decl)| {
+            let dep = dep::Variant::Type(name.clone());
+            match decl {
+                OldDecl::Available(_) => None,
+                OldDecl::Missing => Some(dep),
+                OldDecl::Rejected => can_use_saved_state_decl(ctx, &dep,
+                    old_names.classes.get(name).copied().flatten()).then_some(dep),
+            }
+        }).collect::<Vec<_>>();
+        for decl in remote_old_decl_client::fetch_old_decls(ctx, &deps) {
+            if let NamedDecl::Class(name, class) = decl {
+                let name = name.as_str();
+                if !matches!(old_classes.get(name), Some(OldDecl::Available(_))) {
+                    old_classes.insert(name.to_string(), OldDecl::Available(Arc::new(class)));
+                }
+            }
+        }
+    }
+    old_classes
+        .into_iter()
+        .map(|(n, d)| (n, d.into_option()))
         .collect()
 }
 
@@ -126,13 +146,16 @@ fn classes_only(names: &s_set::T) -> file_info::Names {
 pub fn get_old_classes_batch(
     ctx: &provider_context::T,
     during_init: bool,
+    old_names: &file_info::old_names::T,
     names: &s_set::T,
 ) -> s_map::T<Option<ShallowClassDecl>> {
     match ctx.get_backend() {
         // TODO(sf, 2022-10-20): Reduce duplication between the following two cases.
         provider_backend::T::RustProviderBackend | provider_backend::T::SharedMemory => {
-            let old_classes = shallow_classes_heap_get_old_batch(ctx, names);
-            fetch_missing_old_classes_remotely(ctx, during_init, old_classes)
+            let validate = matches!(ctx.get_backend(), provider_backend::T::RustProviderBackend)
+                && provider_context::get_tcopt(ctx).tco_validate_old_decl_hashes;
+            let old_classes = validate_old_decls(validate, &old_names.classes, ctx.get_old_defs(&classes_only(names)).classes);
+            fetch_missing_old_classes_remotely(ctx, during_init, old_names, old_classes)
         }
         provider_backend::T::LocalMemory(_) => {
             panic!("get_old_classes_batch not implemented for Local_memory")
@@ -256,7 +279,29 @@ pub fn get_old_non_classes_batch(
     consts: &s_set::T,
     modules: &s_set::T,
 ) -> OldNonClasses {
-    let old_decls = {
+    let old_decls = if matches!(ctx.get_backend(), provider_backend::T::RustProviderBackend) {
+        let old = ctx.get_old_defs(&file_info::Names {
+            funs: funs.iter().cloned().collect(),
+            types: types.iter().cloned().collect(),
+            consts: consts.iter().cloned().collect(),
+            modules: modules.iter().cloned().collect(),
+            ..file_info::empty_names()
+        });
+        let validate = provider_context::get_tcopt(ctx).tco_validate_old_decl_hashes;
+        fn values<T: Clone>(m: s_map::T<OldDecl<T>>) -> s_map::T<Option<T>> {
+            m.into_iter().map(|(n, d)| (n, d.into_option())).collect()
+        }
+        (
+            values(validate_old_decls(validate, &old_names.funs, old.funs)),
+            values(validate_old_decls(validate, &old_names.types, old.typedefs)),
+            values(validate_old_decls(validate, &old_names.consts, old.consts)),
+            values(validate_old_decls(
+                validate,
+                &old_names.modules,
+                old.modules,
+            )),
+        )
+    } else {
         // `match Provider_backend.get () with Provider_backend.Rust_provider_backend
         // be -> Rust_provider_backend.Decl.get_old_defs be non_class_defs | _ ->`:
         // the same stores (see the module documentation).
@@ -314,6 +359,66 @@ mod tests {
     }
 
     #[test]
+    fn oldification_preserves_the_parser_hash_across_redeclaration() {
+        let ctx = ctx(false, false);
+        let path = pos::RelativePath::new(pos::Prefix::Root, "decl.php");
+        let name = "\\f";
+        let cache = |source: &[u8]| {
+            let decls = ctx.decl_parser.parse_with_text(path, source).unwrap();
+            let hash = decls[0].hash.into();
+            ctx.add_shallow_decls(path, decls);
+            hash
+        };
+        let current = || ctx.shallow_decls.get_fun_with_hash(name.into()).unwrap().unwrap().hash;
+        let names = file_info::Names {
+            funs: [name.to_string()].into_iter().collect(),
+            ..file_info::empty_names()
+        };
+        let old = || ctx.get_old_defs(&names).funs[name].as_ref().map(|stored| stored.hash);
+
+        let initial: hh24_types::DeclHashShort = cache(b"<?hh function f(): int { return 1; }");
+        assert_eq!(current(), initial);
+        assert_eq!(old(), None);
+        ctx.oldify_defs(&names);
+        let updated = cache(b"<?hh function f(): string { return 'a'; }");
+        assert_ne!(initial, updated);
+        assert_eq!(current(), updated);
+        assert_eq!(old(), Some(initial));
+        ctx.remove_old_defs(&names);
+        assert_eq!(old(), None);
+        assert_eq!(current(), updated);
+    }
+
+    #[test]
+    fn cached_old_decls_require_the_expected_short_hash_when_validation_is_enabled() {
+        let stored = crate::ctx::stored_decl(42, hh24_types::DeclHash::from_u64(0xff));
+        let cached = [("decl".to_owned(), Some(stored))]
+            .into_iter()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let expected = |hash| [("decl".to_owned(), hash)].into_iter().collect();
+        // The low two bits of the full hash are absent from the heap.
+        assert!(matches!(
+            validate_old_decls(true, &expected(Some(0xfc)), cached.clone()).get("decl"),
+            Some(OldDecl::Available(_))
+        ));
+        for hashes in [expected(Some(0xf8)), expected(None), s_map::T::new()] {
+            assert!(matches!(
+                validate_old_decls(true, &hashes, cached.clone()).get("decl"),
+                Some(OldDecl::Rejected)
+            ));
+            assert!(matches!(
+                validate_old_decls(false, &hashes, cached.clone()).get("decl"),
+                Some(OldDecl::Available(_))
+            ));
+        }
+        let missing = [("decl".to_owned(), None)].into_iter().collect();
+        assert!(matches!(
+            validate_old_decls::<i32>(true, &expected(Some(0xff)), missing).get("decl"),
+            Some(OldDecl::Missing)
+        ));
+    }
+
+    #[test]
     fn when_old_decls_are_fetched_remotely() {
         assert!(!fetch_remote_old_decls(&ctx(false, false), false));
         assert!(!fetch_remote_old_decls(&ctx(false, true), true));
@@ -322,9 +427,16 @@ mod tests {
         assert!(!fetch_remote_old_decls(&ctx(true, true), false));
         assert!(fetch_remote_old_decls(&ctx(true, true), true));
         // Without remote fetching, the old classes are what the store gave.
-        let old_classes: s_map::T<Option<ShallowClassDecl>> =
-            [("\\C".to_string(), None)].into_iter().collect();
-        let classes = fetch_missing_old_classes_remotely(&ctx(true, true), false, old_classes);
+        let old_classes: s_map::T<OldDecl<ShallowClassDecl>> =
+            [("\\C".to_string(), OldDecl::Missing)]
+                .into_iter()
+                .collect();
+        let classes = fetch_missing_old_classes_remotely(
+            &ctx(true, true),
+            false,
+            &file_info::old_names::empty(),
+            old_classes,
+        );
         assert_eq!(s_map::ordered_keys(&classes), vec!["\\C".to_string()]);
         assert!(classes.get("\\C").unwrap().is_none());
     }

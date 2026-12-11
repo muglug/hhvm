@@ -291,10 +291,11 @@ pub mod diagnostics_info {
 pub mod diagnostic_printer {
     use super::*;
 
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Debug)]
     pub struct T {
         max_errors: isize,
-        printed_count: isize,
+        pub(super) printed_count: isize,
+        warnings: Option<Vec<FinalizedDiagnostic>>,
         extra_error_count: isize,
         extra_warning_count: isize,
         /// Whether we've been printing the counts of extra
@@ -307,6 +308,7 @@ pub mod diagnostic_printer {
     pub fn init(max_errors: Option<isize>) -> T {
         T {
             max_errors: max_errors.unwrap_or(isize::MAX),
+            warnings: max_errors.map(|_| Vec::new()),
             printed_count: 0,
             extra_error_count: 0,
             extra_warning_count: 0,
@@ -317,29 +319,41 @@ pub mod diagnostic_printer {
     /// (`out` is where `print_diagnostic` prints: stdout, through the
     /// broken-pipe check of [`go_streaming_on_fd`].)
     pub(super) fn print_diagnostic_if_below_limit(
-        state: T,
+        mut state: T,
         diagnostic: &FinalizedDiagnostic,
-        error_format: Format,
-        out: &mut dyn FnMut(&str) -> Result<(), Exn>,
+        print: &mut impl FnMut(&FinalizedDiagnostic) -> Result<(), Exn>,
     ) -> Result<T, Exn> {
-        if state.printed_count < state.max_errors {
-            out(&diagnostic_string(error_format, diagnostic))?;
-            Ok(T {
-                printed_count: state.printed_count + 1,
-                ..state
-            })
+        if let (Severity::Warning { .. }, Some(warnings)) =
+            (&diagnostic.severity, &mut state.warnings)
+        {
+            if state.extra_warning_count < state.max_errors - state.printed_count {
+                warnings.push(diagnostic.clone());
+            }
+            state.extra_warning_count += 1;
+        } else if state.printed_count < state.max_errors {
+            print(diagnostic)?;
+            state.printed_count += 1;
         } else {
-            match diagnostic.severity {
-                Severity::Err => Ok(T {
-                    extra_error_count: state.extra_error_count + 1,
-                    ..state
-                }),
-                Severity::Warning { .. } => Ok(T {
-                    extra_warning_count: state.extra_warning_count + 1,
-                    ..state
-                }),
+            state.extra_error_count += 1;
+        }
+        Ok(state)
+    }
+
+    pub(super) fn flush_warnings(
+        state: &mut T,
+        print: &mut impl FnMut(&FinalizedDiagnostic) -> Result<(), Exn>,
+    ) -> Result<(), Exn> {
+        if let Some(warnings) = &mut state.warnings {
+            for diag in warnings
+                .drain(..)
+                .take((state.max_errors - state.printed_count).max(0) as usize)
+            {
+                print(&diag)?;
+                state.printed_count += 1;
+                state.extra_warning_count -= 1;
             }
         }
+        Ok(())
     }
 
     pub(super) fn print_extra_diagnostics_if_any(
@@ -351,9 +365,10 @@ pub mod diagnostic_printer {
             extra_error_count,
             extra_warning_count,
             has_already_printed_extra,
-            printed_count: _,
+            printed_count,
+            ..
         } = state;
-        if extra_error_count + extra_warning_count == 0 {
+        if printed_count < max_errors || extra_error_count + extra_warning_count == 0 {
             Ok(state)
         } else {
             if has_already_printed_extra {
@@ -490,8 +505,9 @@ fn go_streaming_on_fd_inner(
     // and will log CLIENT_CHECK_PARTIAL instead of CLIENT_CHECK_BAD_EXIT.
     let update_partial_telemetry = |errors_file_telemetry: &telemetry::T,
                                     first_error_time: Option<f64>,
+                                    seen_count: isize,
                                     displayed_count: isize| {
-        if displayed_count > 0 {
+        if seen_count > 0 {
             *partial_telemetry_ref
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Some(telemetry_so_far(
@@ -511,6 +527,16 @@ fn go_streaming_on_fd_inner(
     };
 
     let error_format = diagnostics::format_or_default(*error_format);
+    let mut print = |d: &FinalizedDiagnostic| {
+        if output_jsonl {
+            streaming_printf(&format!(
+                "{}\n",
+                crate::client_jsonl_printer::diagnostic_line(error_format, d)
+            ))
+        } else {
+            streaming_printf(&diagnostic_string(error_format, d))
+        }
+    };
     // this lwt process consumes diagnostics from the errors.bin file by polling
     // every 0.2s, and displays them. It terminates once the errors.bin file has an "end"
     // sentinel written to it, or the process that was writing errors.bin terminates.
@@ -561,7 +587,7 @@ fn go_streaming_on_fd_inner(
                     update_partial_telemetry(
                         &errors_file_telemetry,
                         first_error_time,
-                        diagnostics_info::total_count(&diagnostics_info),
+                        diagnostics_info::total_count(&diagnostics_info), printer.printed_count,
                     );
                 }
                 ErrorsFileItem::Errors {
@@ -579,44 +605,20 @@ fn go_streaming_on_fd_inner(
                             })
                             .collect();
                     diagnostics_info = diagnostics_info::accumulate(diagnostics_info, &diagnostics);
-                    printer = if output_jsonl {
-                        for diagnostics_in_file in diagnostics.values() {
-                            for (diag, _) in diagnostics_in_file {
-                                streaming_printf(&format!(
-                                    "{}\n",
-                                    crate::client_jsonl_printer::diagnostic_line(
-                                        error_format,
-                                        diag
-                                    )
-                                ))?;
-                                streaming_printf("")?;
-                            }
+                    for diagnostics_in_file in diagnostics.values() {
+                        for (diag, _) in diagnostics_in_file {
+                            printer = diagnostic_printer::print_diagnostic_if_below_limit(printer, diag, &mut print)?;
                         }
-                        streaming_printf("")?;
-                        printer
-                    } else {
-                        let mut out = |s: &str| streaming_printf(s);
-                        let mut printer = printer;
-                        for diagnostics_in_file in diagnostics.values() {
-                            for (diag, _) in diagnostics_in_file {
-                                printer = diagnostic_printer::print_diagnostic_if_below_limit(
-                                    printer,
-                                    diag,
-                                    error_format,
-                                    &mut out,
-                                )?;
-                            }
-                        }
-                        let printer =
-                            diagnostic_printer::print_extra_diagnostics_if_any(printer, &mut out)?;
-                        streaming_printf("")?;
-                        printer
-                    };
+                    }
+                    if !output_jsonl {
+                        printer = diagnostic_printer::print_extra_diagnostics_if_any(printer, &mut streaming_printf)?;
+                    }
+                    streaming_printf("")?;
                     progress_callback(latest_progress.clone());
                     update_partial_telemetry(
                         &errors_file_telemetry,
                         first_error_time,
-                        diagnostics_info::total_count(&diagnostics_info),
+                        diagnostics_info::total_count(&diagnostics_info), printer.printed_count,
                     );
                 }
             },
@@ -628,6 +630,18 @@ fn go_streaming_on_fd_inner(
     // Clear the spinner
     progress_callback(None);
 
+    diagnostic_printer::flush_warnings(&mut printer, &mut print)?;
+    if !output_jsonl && !diagnostic_printer::has_printed_counts(&printer) {
+        printer =
+            diagnostic_printer::print_extra_diagnostics_if_any(printer, &mut streaming_printf)?;
+    }
+    streaming_printf("")?;
+    update_partial_telemetry(
+        &errors_file_telemetry,
+        first_error_time,
+        error_count + warning_count,
+        printer.printed_count,
+    );
     match end_sentinel {
         EndSentinel::Completed(CompletionReason::Complete(telemetry)) => {
             crate::server_local_config_qe::log_only_default_to_streaming_when_is_tty_exposure(
@@ -636,7 +650,7 @@ fn go_streaming_on_fd_inner(
             // complete either because the server completed, or we truncated early
             if output_jsonl {
                 let passed = error_count == 0;
-                crate::client_jsonl_printer::print_summary(passed, error_count, warning_count)
+                streaming_printf(&format!("{}\n", crate::client_jsonl_printer::summary_line(passed, error_count, warning_count)))?;
             } else if !diagnostic_printer::has_printed_counts(&printer) {
                 if let Some(msg) = diagnostics::format_summary(
                     error_format,
@@ -645,14 +659,15 @@ fn go_streaming_on_fd_inner(
                     None,
                     max_errors,
                 ) {
-                    printf(&msg)
+                    streaming_printf(&msg)?;
                 }
             }
+            streaming_printf("")?;
             let telemetry = telemetry::merge(
                 telemetry_so_far(
                     &errors_file_telemetry,
                     first_error_time,
-                    error_count + warning_count,
+                    printer.printed_count,
                 ),
                 telemetry,
             );

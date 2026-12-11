@@ -32,15 +32,37 @@ use crate::diagnostics::FinalizedDiagnostic;
 use crate::stats;
 use crate::telemetry;
 
+fn take_errors_first(
+    diagnostics: Vec<FinalizedDiagnostic>,
+    limit: isize,
+    error_count: isize,
+) -> Vec<FinalizedDiagnostic> {
+    let mut warning_slots = limit - error_count;
+    diagnostics
+        .into_iter()
+        .filter(|d| match d.severity {
+            crate::user_diagnostic::Severity::Err => true,
+            _ if warning_slots > 0 => {
+                warning_slots -= 1;
+                true
+            }
+            _ => false,
+        })
+        .take(limit.max(0) as usize)
+        .collect()
+}
+
 fn take_max_diagnostics(
     max_diagnostics: Option<isize>,
     diagnostics: Vec<FinalizedDiagnostic>,
 ) -> server_status::Diagnostics {
     let (error_count, warning_count) = crate::diagnostics::count_errors_and_warnings(&diagnostics);
-    let mut visible_diagnostics = diagnostics;
-    if let Some(limit) = max_diagnostics {
-        visible_diagnostics.truncate(limit.max(0) as usize);
-    }
+    let visible_diagnostics = match max_diagnostics {
+        Some(limit) if error_count + warning_count > limit => {
+            take_errors_first(diagnostics, limit, error_count)
+        }
+        _ => diagnostics,
+    };
     server_status::Diagnostics {
         error_list: visible_diagnostics,
         error_count,

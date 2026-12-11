@@ -30,7 +30,6 @@ use crate::tast_env;
 use crate::tast_env::Env;
 use crate::tast_visitor;
 use crate::typechecker_options;
-use crate::typing_defs_core::t_shape_field;
 
 /// `Runtime_value_map`
 type RuntimeValueMap<V> = BTreeMap<ShapeKeyValue, V>;
@@ -62,7 +61,7 @@ fn resolve_runtime_value(env: &Env, name: &ShapeFieldName) -> Option<ShapeKeyVal
     }
     crate::typing_shape_key::runtime_value(
         env,
-        &t_shape_field::of_ast(|p| pos_or_decl::of_raw_pos(p.clone()), name),
+        &crate::typing_shape_key::of_ast(env, |p| pos_or_decl::of_raw_pos(p.clone()), name),
     )
 }
 

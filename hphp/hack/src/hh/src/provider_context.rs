@@ -718,8 +718,11 @@ pub mod local_changes {
     use ty::decl::TypedefDecl;
     use ty::decl::shallow::ModuleDecl;
     use ty::decl::shallow::NamedDecl;
+    use ty::decl::shallow::NamedDeclWithHash;
 
     use super::*;
+    use crate::ctx::StoredDecl;
+    use crate::ctx::stored_decl;
     use crate::naming_provider;
 
     type Fallback<K, V> = Box<dyn Fn(K) -> anyhow::Result<Option<V>> + Send + Sync>;
@@ -827,11 +830,11 @@ pub mod local_changes {
         /// without these local changes) and the entries: its naming table is
         /// what a miss asks.
         naming_ctx: T,
-        classes: Arc<Layer<TypeName, Arc<ShallowClass<R>>>>,
-        typedefs: Arc<Layer<TypeName, Arc<TypedefDecl<R>>>>,
-        funs: Arc<Layer<FunName, Arc<FunDecl<R>>>>,
-        consts: Arc<Layer<ConstName, Arc<ConstDecl<R>>>>,
-        modules: Arc<Layer<ModuleName, Arc<ModuleDecl<R>>>>,
+        classes: Arc<Layer<TypeName, StoredDecl<ShallowClass<R>>>>,
+        typedefs: Arc<Layer<TypeName, StoredDecl<TypedefDecl<R>>>>,
+        funs: Arc<Layer<FunName, StoredDecl<FunDecl<R>>>>,
+        consts: Arc<Layer<ConstName, StoredDecl<ConstDecl<R>>>>,
+        modules: Arc<Layer<ModuleName, StoredDecl<ModuleDecl<R>>>>,
         folded: Arc<Layer<TypeName, Arc<FoldedClass<R>>>>,
     }
 
@@ -886,11 +889,11 @@ pub mod local_changes {
             }
             let folded_base = Arc::clone(&base.folded_decls);
             LocalChanges {
-                classes: shallow!(get_class, miss_class),
-                typedefs: shallow!(get_typedef, miss_typedef),
-                funs: shallow!(get_fun, miss_fun),
-                consts: shallow!(get_const, miss_const),
-                modules: shallow!(get_module, miss_module),
+                classes: shallow!(get_class_with_hash, miss_class),
+                typedefs: shallow!(get_typedef_with_hash, miss_typedef),
+                funs: shallow!(get_fun_with_hash, miss_fun),
+                consts: shallow!(get_const_with_hash, miss_const),
+                modules: shallow!(get_module_with_hash, miss_module),
                 folded: Arc::new(Layer::new(
                     owner.clone(),
                     Box::new(move |name| Ok(folded_base.get_class(name)?)),
@@ -996,7 +999,7 @@ pub mod local_changes {
         fn direct_decl_parse_and_cache(
             &self,
             file: &relative_path::RelativePath,
-        ) -> Option<Vec<NamedDecl<R>>> {
+        ) -> Option<Vec<NamedDeclWithHash<R>>> {
             let parsed = crate::counters::count(crate::counters::category::T::DirectDeclParse, || {
                 let ctx = &self.naming_ctx;
                 let path = pos::RelativePath::from(file);
@@ -1016,7 +1019,7 @@ pub mod local_changes {
         /// `Direct_decl_utils.cache_decls` (`Shared_memory`): the first
         /// declaration of each name (`dedup_decls`) that wins its name
         /// (`remove_naming_conflict_losers`), into the newest frame.
-        fn cache_decls(&self, file: &relative_path::RelativePath, decls: &[NamedDecl<R>]) {
+        fn cache_decls(&self, file: &relative_path::RelativePath, decls: &[NamedDeclWithHash<R>]) {
             let ctx = &self.naming_ctx;
             let mut seen_types = HashSet::new();
             let mut seen_funs = HashSet::new();
@@ -1026,7 +1029,7 @@ pub mod local_changes {
                 Some(nfile) => nfile == *file,
                 None => true,
             };
-            for decl in decls {
+            for NamedDeclWithHash { decl, hash } in decls {
                 match decl {
                     NamedDecl::Class(name, _) | NamedDecl::Typedef(name, _) => {
                         if !seen_types.insert(*name)
@@ -1058,11 +1061,11 @@ pub mod local_changes {
                     }
                 }
                 match decl {
-                    NamedDecl::Class(name, d) => self.classes.insert_local(*name, Arc::new(d.clone())),
-                    NamedDecl::Typedef(name, d) => self.typedefs.insert_local(*name, Arc::new(d.clone())),
-                    NamedDecl::Fun(name, d) => self.funs.insert_local(*name, Arc::new(d.clone())),
-                    NamedDecl::Const(name, d) => self.consts.insert_local(*name, Arc::new(d.clone())),
-                    NamedDecl::Module(name, d) => self.modules.insert_local(*name, Arc::new(d.clone())),
+                    NamedDecl::Class(name, d) => self.classes.insert_local(*name, stored_decl(d.clone(), *hash)),
+                    NamedDecl::Typedef(name, d) => self.typedefs.insert_local(*name, stored_decl(d.clone(), *hash)),
+                    NamedDecl::Fun(name, d) => self.funs.insert_local(*name, stored_decl(d.clone(), *hash)),
+                    NamedDecl::Const(name, d) => self.consts.insert_local(*name, stored_decl(d.clone(), *hash)),
+                    NamedDecl::Module(name, d) => self.modules.insert_local(*name, stored_decl(d.clone(), *hash)),
                 }
             }
         }
@@ -1076,11 +1079,11 @@ pub mod local_changes {
             &self,
             file: relative_path::RelativePath,
             name: &str,
-            extract: impl Fn(&NamedDecl<R>) -> Option<V>,
+            extract: impl Fn(&NamedDeclWithHash<R>) -> Option<V>,
         ) -> Option<V> {
             match self.direct_decl_parse_and_cache(&file) {
                 None => crate::decl_defs::raise_decl_not_found(Some(&file), name),
-                Some(decls) => decls.iter().rev().find_map(|decl| match decl_name(decl) {
+                Some(decls) => decls.iter().rev().find_map(|decl| match decl_name(&decl.decl) {
                     decl_name if decl_name == name => extract(decl),
                     _ => None,
                 }),
@@ -1109,50 +1112,50 @@ pub mod local_changes {
 
     /// `Shallow_classes_provider.get` (`Decl_provider_internals.get_shallow_class`)
     /// on a miss of `Shallow_classes_heap.Classes`.
-    fn miss_class(lc: &LocalChanges, name: TypeName) -> Option<Arc<ShallowClass<R>>> {
+    fn miss_class(lc: &LocalChanges, name: TypeName) -> Option<StoredDecl<ShallowClass<R>>> {
         let path = naming_provider::get_class_path(&lc.naming_ctx, name.as_str())?;
-        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |decl| match decl {
-            NamedDecl::Class(_, d) => Some(Arc::new(d.clone())),
+        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |entry| match &entry.decl {
+            NamedDecl::Class(_, d) => Some(stored_decl(d.clone(), entry.hash)),
             _ => None,
         });
         found(&lc.classes, name, parsed)
     }
 
     /// `Decl_provider_internals.get_typedef_without_pessimise` on a miss.
-    fn miss_typedef(lc: &LocalChanges, name: TypeName) -> Option<Arc<TypedefDecl<R>>> {
+    fn miss_typedef(lc: &LocalChanges, name: TypeName) -> Option<StoredDecl<TypedefDecl<R>>> {
         let path = naming_provider::get_typedef_path(&lc.naming_ctx, name.as_str())?;
-        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |decl| match decl {
-            NamedDecl::Typedef(_, d) => Some(Arc::new(d.clone())),
+        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |entry| match &entry.decl {
+            NamedDecl::Typedef(_, d) => Some(stored_decl(d.clone(), entry.hash)),
             _ => None,
         });
         found(&lc.typedefs, name, parsed)
     }
 
     /// `Decl_provider_internals.get_fun_without_pessimise` on a miss.
-    fn miss_fun(lc: &LocalChanges, name: FunName) -> Option<Arc<FunDecl<R>>> {
+    fn miss_fun(lc: &LocalChanges, name: FunName) -> Option<StoredDecl<FunDecl<R>>> {
         let path = naming_provider::get_fun_path(&lc.naming_ctx, name.as_str())?;
-        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |decl| match decl {
-            NamedDecl::Fun(_, d) => Some(Arc::new(d.clone())),
+        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |entry| match &entry.decl {
+            NamedDecl::Fun(_, d) => Some(stored_decl(d.clone(), entry.hash)),
             _ => None,
         });
         found(&lc.funs, name, parsed)
     }
 
     /// `Decl_provider_internals.get_gconst_without_pessimise` on a miss.
-    fn miss_const(lc: &LocalChanges, name: ConstName) -> Option<Arc<ConstDecl<R>>> {
+    fn miss_const(lc: &LocalChanges, name: ConstName) -> Option<StoredDecl<ConstDecl<R>>> {
         let path = naming_provider::get_const_path(&lc.naming_ctx, name.as_str())?;
-        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |decl| match decl {
-            NamedDecl::Const(_, d) => Some(Arc::new(d.clone())),
+        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |entry| match &entry.decl {
+            NamedDecl::Const(_, d) => Some(stored_decl(d.clone(), entry.hash)),
             _ => None,
         });
         found(&lc.consts, name, parsed)
     }
 
     /// `Decl_provider_internals.get_module_without_pessimise` on a miss.
-    fn miss_module(lc: &LocalChanges, name: ModuleName) -> Option<Arc<ModuleDecl<R>>> {
+    fn miss_module(lc: &LocalChanges, name: ModuleName) -> Option<StoredDecl<ModuleDecl<R>>> {
         let path = naming_provider::get_module_path(&lc.naming_ctx, name.as_str())?;
-        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |decl| match decl {
-            NamedDecl::Module(_, d) => Some(Arc::new(d.clone())),
+        let parsed = lc.find_in_direct_decl_parse(path, name.as_str(), |entry| match &entry.decl {
+            NamedDecl::Module(_, d) => Some(stored_decl(d.clone(), entry.hash)),
             _ => None,
         });
         found(&lc.modules, name, parsed)

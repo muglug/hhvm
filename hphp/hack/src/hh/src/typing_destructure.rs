@@ -90,7 +90,6 @@ use crate::local_id;
 use crate::pos_or_decl;
 use crate::tast;
 use crate::typing_defs;
-use crate::typing_defs::t_shape_field;
 use crate::typing_defs::t_shape_map::TShapeField;
 use crate::typing_defs_core::ShapeFieldType;
 use crate::typing_defs_core::Ty;
@@ -544,7 +543,8 @@ fn type_shape(
                 name: shape_field.name.clone(),
                 target: typed_target,
             },
-            TShapeField(t_shape_field::of_ast(
+            TShapeField(crate::typing_shape_key::of_ast(
+        env,
                 |p| pos_or_decl::of_raw_pos(p.clone()),
                 &shape_field.name,
             )),

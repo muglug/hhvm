@@ -34,6 +34,10 @@ pub fn help(_kind: &str) {}
 pub fn agent_help(_injected: bool) {}
 pub fn flush() {}
 
+pub mod complaints {
+    pub fn log(_description: &str) {}
+}
+
 /// (Added for the file watchers.)
 pub fn set_file_watcher_watchman() {}
 

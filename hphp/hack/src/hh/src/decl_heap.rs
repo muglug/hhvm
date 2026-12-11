@@ -67,6 +67,7 @@ macro_rules! shallow_heap {
                 ctx.get_old_defs(&names(keys))
                     .$old_field
                     .into_iter()
+                    .map(|(name, value)| (name, value.map(hh24_types::DeclWithHash::into_decl)))
                     .collect()
             }
         }

@@ -41,7 +41,6 @@ use std::sync::Arc;
 use aast_parser::rust_aast_parser_types::Env as ParserEnv;
 use anyhow::Result;
 use bstr::BString;
-
 use datastore::Store;
 use decl_parser::DeclParser;
 use decl_parser::DeclParserOptions;
@@ -67,6 +66,7 @@ use ty::decl::ShallowClass;
 use ty::decl::TypedefDecl;
 use ty::decl::shallow::ModuleDecl;
 use ty::decl::shallow::NamedDecl;
+use ty::decl::shallow::NamedDeclWithHash;
 use ty::reason::BReason;
 
 /// The reason type used throughout: decl types carry their positions.
@@ -529,14 +529,64 @@ where
 /// The store of the folded classes of a `Ctx` (`Decl_heap.Classes`).
 pub(crate) type FoldedMap = DeclMap<TypeName, FoldedClass<R>>;
 
+pub(crate) type StoredDecl<T> = hh24_types::DeclWithHash<Arc<T>>;
+
+pub(crate) fn stored_decl<T>(decl: T, hash: hh24_types::DeclHash) -> StoredDecl<T> {
+    hh24_types::DeclWithHash {
+        decl: Arc::new(decl),
+        hash: hash.into(),
+    }
+}
+
+#[cfg(feature = "port")]
+impl<T: crate::shared_mem::Value> crate::shared_mem::Value for StoredDecl<T> {
+    const DESCRIPTION: &'static str = T::DESCRIPTION;
+}
+
+/// Shared heaps keep their entries behind an Arc. A shallow provider returns
+/// the hash and a shared reference to the declaration inside that entry.
+struct ShallowMap<K: std::hash::Hash + Eq, T>(DeclMap<K, StoredDecl<T>>);
+
+impl<K: std::hash::Hash + Eq, T> std::ops::Deref for ShallowMap<K, T> {
+    type Target = DeclMap<K, StoredDecl<T>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<K: std::hash::Hash + Eq, T> std::fmt::Debug for ShallowMap<K, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<K, T> Store<K, StoredDecl<T>> for ShallowMap<K, T>
+where
+    K: Copy + Send + Sync + std::hash::Hash + Eq,
+    T: Send + Sync,
+{
+    fn get(&self, key: K) -> Result<Option<StoredDecl<T>>> {
+        Ok(self.0.get(key)?.map(|entry| (*entry).clone()))
+    }
+    fn insert(&self, key: K, value: StoredDecl<T>) -> Result<()> {
+        self.0.insert(key, Arc::new(value))
+    }
+    fn contains_key(&self, key: K) -> Result<bool> {
+        self.0.contains_key(key)
+    }
+    fn remove_batch(&self, keys: &mut dyn Iterator<Item = K>) -> Result<()> {
+        self.0.remove_batch(keys)
+    }
+}
+
 /// The decl stores of a `Ctx` (those of its `shallow_decls`), and the
 /// declarations the names of the case-sensitive namespaces are bound to.
 pub(crate) struct DeclStores {
-    classes: Arc<DeclMap<TypeName, ShallowClass<R>>>,
-    typedefs: Arc<DeclMap<TypeName, TypedefDecl<R>>>,
-    funs: Arc<DeclMap<FunName, FunDecl<R>>>,
-    consts: Arc<DeclMap<ConstName, ConstDecl<R>>>,
-    modules: Arc<DeclMap<ModuleName, ModuleDecl<R>>>,
+    classes: Arc<ShallowMap<TypeName, ShallowClass<R>>>,
+    typedefs: Arc<ShallowMap<TypeName, TypedefDecl<R>>>,
+    funs: Arc<ShallowMap<FunName, FunDecl<R>>>,
+    consts: Arc<ShallowMap<ConstName, ConstDecl<R>>>,
+    modules: Arc<ShallowMap<ModuleName, ModuleDecl<R>>>,
     const_names: DashMap<ConstName, DeclOrder>,
     module_names: DashMap<ModuleName, DeclOrder>,
     /// The store of the folded classes of `Ctx::folded_decls` (for
@@ -598,11 +648,11 @@ impl DeclStores {
     /// [`use_shared_memory_stores`]), else of this process.
     fn new(namespace: Option<u64>) -> Self {
         Self {
-            classes: Arc::new(DeclMap::new(namespace)),
-            typedefs: Arc::new(DeclMap::new(namespace)),
-            funs: Arc::new(DeclMap::new(namespace)),
-            consts: Arc::new(DeclMap::new(namespace)),
-            modules: Arc::new(DeclMap::new(namespace)),
+            classes: Arc::new(ShallowMap(DeclMap::new(namespace))),
+            typedefs: Arc::new(ShallowMap(DeclMap::new(namespace))),
+            funs: Arc::new(ShallowMap(DeclMap::new(namespace))),
+            consts: Arc::new(ShallowMap(DeclMap::new(namespace))),
+            modules: Arc::new(ShallowMap(DeclMap::new(namespace))),
             const_names: Default::default(),
             module_names: Default::default(),
             folded_classes: Arc::new(DeclMap::new(namespace)),
@@ -643,11 +693,11 @@ impl DeclStores {
 #[cfg(feature = "port")]
 #[derive(Default)]
 struct LocalDecls {
-    classes: reverse_naming::Frames<TypeName, Arc<ShallowClass<R>>>,
-    typedefs: reverse_naming::Frames<TypeName, Arc<TypedefDecl<R>>>,
-    funs: reverse_naming::Frames<FunName, Arc<FunDecl<R>>>,
-    consts: reverse_naming::Frames<ConstName, Arc<ConstDecl<R>>>,
-    modules: reverse_naming::Frames<ModuleName, Arc<ModuleDecl<R>>>,
+    classes: reverse_naming::Frames<TypeName, crate::ctx::StoredDecl<ShallowClass<R>>>,
+    typedefs: reverse_naming::Frames<TypeName, crate::ctx::StoredDecl<TypedefDecl<R>>>,
+    funs: reverse_naming::Frames<FunName, crate::ctx::StoredDecl<FunDecl<R>>>,
+    consts: reverse_naming::Frames<ConstName, crate::ctx::StoredDecl<ConstDecl<R>>>,
+    modules: reverse_naming::Frames<ModuleName, crate::ctx::StoredDecl<ModuleDecl<R>>>,
     folded: reverse_naming::Frames<TypeName, Arc<FoldedClass<R>>>,
 }
 
@@ -683,8 +733,8 @@ fn shallow_decl_store(stores: &Arc<DeclStores>) -> Arc<ShallowDeclStore<R>> {
                 store: |stores| &*stores.classes,
                 frames: |stores| &stores.local_decls.classes,
                 path_of: |table, name| type_path(table, name, KindOfType::TClass),
-                extract: |decl, key| match decl {
-                    NamedDecl::Class(name, decl) if *name == key => Some(Arc::new(decl.clone())),
+                extract: |entry, key| match &entry.decl {
+                    NamedDecl::Class(name, decl) if *name == key => Some(stored_decl(decl.clone(), entry.hash)),
                     _ => None,
                 },
             }),
@@ -693,8 +743,8 @@ fn shallow_decl_store(stores: &Arc<DeclStores>) -> Arc<ShallowDeclStore<R>> {
                 store: |stores| &*stores.typedefs,
                 frames: |stores| &stores.local_decls.typedefs,
                 path_of: |table, name| type_path(table, name, KindOfType::TTypedef),
-                extract: |decl, key| match decl {
-                    NamedDecl::Typedef(name, decl) if *name == key => Some(Arc::new(decl.clone())),
+                extract: |entry, key| match &entry.decl {
+                    NamedDecl::Typedef(name, decl) if *name == key => Some(stored_decl(decl.clone(), entry.hash)),
                     _ => None,
                 },
             }),
@@ -703,8 +753,8 @@ fn shallow_decl_store(stores: &Arc<DeclStores>) -> Arc<ShallowDeclStore<R>> {
                 store: |stores| &*stores.funs,
                 frames: |stores| &stores.local_decls.funs,
                 path_of: |table, name| table.get_fun_pos(name.as_str()).map(|pos| pos.path()),
-                extract: |decl, key| match decl {
-                    NamedDecl::Fun(name, decl) if *name == key => Some(Arc::new(decl.clone())),
+                extract: |entry, key| match &entry.decl {
+                    NamedDecl::Fun(name, decl) if *name == key => Some(stored_decl(decl.clone(), entry.hash)),
                     _ => None,
                 },
             }),
@@ -713,8 +763,8 @@ fn shallow_decl_store(stores: &Arc<DeclStores>) -> Arc<ShallowDeclStore<R>> {
                 store: |stores| &*stores.consts,
                 frames: |stores| &stores.local_decls.consts,
                 path_of: |table, name| table.get_const_pos(name.as_str()).map(|pos| pos.path()),
-                extract: |decl, key| match decl {
-                    NamedDecl::Const(name, decl) if *name == key => Some(Arc::new(decl.clone())),
+                extract: |entry, key| match &entry.decl {
+                    NamedDecl::Const(name, decl) if *name == key => Some(stored_decl(decl.clone(), entry.hash)),
                     _ => None,
                 },
             }),
@@ -723,8 +773,8 @@ fn shallow_decl_store(stores: &Arc<DeclStores>) -> Arc<ShallowDeclStore<R>> {
                 store: |stores| &*stores.modules,
                 frames: |stores| &stores.local_decls.modules,
                 path_of: |table, name| table.get_module_pos(name.as_str()).map(|pos| pos.path()),
-                extract: |decl, key| match decl {
-                    NamedDecl::Module(name, decl) if *name == key => Some(Arc::new(decl.clone())),
+                extract: |entry, key| match &entry.decl {
+                    NamedDecl::Module(name, decl) if *name == key => Some(stored_decl(decl.clone(), entry.hash)),
                     _ => None,
                 },
             }),
@@ -760,7 +810,7 @@ struct LazyStore<K: std::hash::Hash + Eq, V> {
     frames: fn(&DeclStores) -> &reverse_naming::Frames<K, V>,
     path_of: fn(&reverse_naming::ReverseNamingTable, K) -> Option<RelativePath>,
     /// `Shallow_decl_defs.to_*_decl_opt` of a decl named `K`.
-    extract: fn(&NamedDecl<R>, K) -> Option<V>,
+    extract: fn(&NamedDeclWithHash<R>, K) -> Option<V>,
 }
 
 #[cfg(feature = "port")]
@@ -1100,9 +1150,9 @@ impl Ctx {
     /// Whatever the order the files are declared in, the stores end up with
     /// the decls the OCaml binds the names to. (The "Name already bound"
     /// errors are reported by typing, `Typing_toplevel.check_if_this_def_is_the_winner`.)
-    pub fn declare_file(&self, path: RelativePath, decls: Vec<NamedDecl<R>>) {
+    pub fn declare_file(&self, path: RelativePath, decls: Vec<NamedDeclWithHash<R>>) {
         let stores = &*self.decl_stores;
-        for (index, decl) in decls.into_iter().enumerate() {
+        for (index, NamedDeclWithHash { decl, hash }) in decls.into_iter().enumerate() {
             let order = |rank| DeclOrder {
                 file: path,
                 rank,
@@ -1111,12 +1161,12 @@ impl Ctx {
             match decl {
                 NamedDecl::Class(name, decl) => {
                     self.bind_type(name, order(0), false, || {
-                        stores.classes.insert(name, Arc::new(decl))
+                        stores.classes.insert(name, stored_decl(decl, hash))
                     })
                 }
                 NamedDecl::Typedef(name, decl) => {
                     self.bind_type(name, order(1), true, || {
-                        stores.typedefs.insert(name, Arc::new(decl))
+                        stores.typedefs.insert(name, stored_decl(decl, hash))
                     })
                 }
                 NamedDecl::Fun(name, decl) => {
@@ -1124,17 +1174,17 @@ impl Ctx {
                         let _ = stores.funs.remove_batch(&mut std::iter::once(loser.name));
                     };
                     bind(&self.fun_canon_names, name, order(0), false, remove, || {
-                        stores.funs.insert(name, Arc::new(decl))
+                        stores.funs.insert(name, stored_decl(decl, hash))
                     })
                 }
                 NamedDecl::Const(name, decl) => {
                     bind_exact(&stores.const_names, name, order(0), || {
-                        stores.consts.insert(name, Arc::new(decl))
+                        stores.consts.insert(name, stored_decl(decl, hash))
                     })
                 }
                 NamedDecl::Module(name, decl) => {
                     bind_exact(&stores.module_names, name, order(0), || {
-                        stores.modules.insert(name, Arc::new(decl))
+                        stores.modules.insert(name, stored_decl(decl, hash))
                     })
                 }
             }
@@ -1180,7 +1230,7 @@ impl Ctx {
     pub fn store_winners_of_duplicates(
         &self,
         occurrences: &[(DeclKind, String, RelativePath)],
-        parse: &dyn Fn(RelativePath) -> Vec<NamedDecl<R>>,
+        parse: &dyn Fn(RelativePath) -> Vec<NamedDeclWithHash<R>>,
     ) {
         let stores = &*self.decl_stores;
         let remove = |kind: DeclKind, name: &str| match kind {
@@ -1230,26 +1280,28 @@ impl Ctx {
                 winners.insert((wk, wname), order);
             }
         }
-        let mut parsed: std::collections::HashMap<RelativePath, Vec<NamedDecl<R>>> = Default::default();
+        let mut parsed: std::collections::HashMap<RelativePath, Vec<NamedDeclWithHash<R>>> =
+            Default::default();
         for ((kind, name), order) in winners {
             remove(kind, &name);
             let decls = parsed.entry(order.file).or_insert_with(|| parse(order.file));
             if let Some(decl) = decls.get(order.index as usize) {
-                match (kind, decl.clone()) {
+                let hash = decl.hash;
+                match (kind, decl.decl.clone()) {
                     (DeclKind::Class, NamedDecl::Class(n, d)) => {
-                        let _ = stores.classes.insert(n, Arc::new(d));
+                        let _ = stores.classes.insert(n, stored_decl(d, hash));
                     }
                     (DeclKind::Typedef, NamedDecl::Typedef(n, d)) => {
-                        let _ = stores.typedefs.insert(n, Arc::new(d));
+                        let _ = stores.typedefs.insert(n, stored_decl(d, hash));
                     }
                     (DeclKind::Fun, NamedDecl::Fun(n, d)) => {
-                        let _ = stores.funs.insert(n, Arc::new(d));
+                        let _ = stores.funs.insert(n, stored_decl(d, hash));
                     }
                     (DeclKind::Const, NamedDecl::Const(n, d)) => {
-                        let _ = stores.consts.insert(n, Arc::new(d));
+                        let _ = stores.consts.insert(n, stored_decl(d, hash));
                     }
                     (DeclKind::Module, NamedDecl::Module(n, d)) => {
-                        let _ = stores.modules.insert(n, Arc::new(d));
+                        let _ = stores.modules.insert(n, stored_decl(d, hash));
                     }
                     _ => {}
                 }
@@ -1259,15 +1311,15 @@ impl Ctx {
 
     /// In a worker's clone: adds the decls of a file to the shared heap, in
     /// their order (a heap keeps the first value of a key).
-    pub fn add_parsed_decls(&self, decls: Vec<NamedDecl<R>>) {
+    pub fn add_parsed_decls(&self, decls: Vec<NamedDeclWithHash<R>>) {
         let stores = &*self.decl_stores;
-        for decl in decls {
+        for NamedDeclWithHash { decl, hash } in decls {
             let _ = match decl {
-                NamedDecl::Class(n, d) => stores.classes.insert(n, Arc::new(d)),
-                NamedDecl::Typedef(n, d) => stores.typedefs.insert(n, Arc::new(d)),
-                NamedDecl::Fun(n, d) => stores.funs.insert(n, Arc::new(d)),
-                NamedDecl::Const(n, d) => stores.consts.insert(n, Arc::new(d)),
-                NamedDecl::Module(n, d) => stores.modules.insert(n, Arc::new(d)),
+                NamedDecl::Class(n, d) => stores.classes.insert(n, stored_decl(d, hash)),
+                NamedDecl::Typedef(n, d) => stores.typedefs.insert(n, stored_decl(d, hash)),
+                NamedDecl::Fun(n, d) => stores.funs.insert(n, stored_decl(d, hash)),
+                NamedDecl::Const(n, d) => stores.consts.insert(n, stored_decl(d, hash)),
+                NamedDecl::Module(n, d) => stores.modules.insert(n, stored_decl(d, hash)),
             };
         }
     }
@@ -1475,6 +1527,7 @@ pub(crate) mod local_memory {
     use std::hash::Hash;
 
     use ty::decl::shallow::NamedDecl;
+    use ty::decl::shallow::NamedDeclWithHash;
 
     use super::*;
     use crate::lfu_cache;
@@ -1511,7 +1564,11 @@ pub(crate) mod local_memory {
         /// on disk (`File_provider.get_contents`: `None` when the file
         /// cannot be read, and then `Decl_not_found` for `name`); those that
         /// win their names are cached (`cache_decls`).
-        fn direct_decl_parse_and_cache(&self, file: &crate::relative_path::RelativePath, name: &str) -> Vec<NamedDecl<R>> {
+        fn direct_decl_parse_and_cache(
+            &self,
+            file: &crate::relative_path::RelativePath,
+            name: &str,
+        ) -> Vec<NamedDeclWithHash<R>> {
             let parsed = crate::counters::count(crate::counters::category::T::DirectDeclParse, || {
                 let path = pos::RelativePath::from(file);
                 // `get_file_contents ~ignore_file_content_caches:false`
@@ -1538,7 +1595,11 @@ pub(crate) mod local_memory {
         /// the caches where they have no entry for it (`find_or_add`); a
         /// class added also gets its `Extends` edges
         /// (`add_extends_dep_edges`).
-        fn cache_decls(&self, file: &crate::relative_path::RelativePath, decls: &[NamedDecl<R>]) {
+        fn cache_decls(
+            &self,
+            file: &crate::relative_path::RelativePath,
+            decls: &[NamedDeclWithHash<R>],
+        ) {
             let v = self.view();
             let mut seen_types = std::collections::HashSet::new();
             let mut seen_funs = std::collections::HashSet::new();
@@ -1549,7 +1610,7 @@ pub(crate) mod local_memory {
                 None => true,
             };
             let path_of = |pos: Option<crate::file_info::Pos>| pos.map(|pos| crate::file_info::get_pos_filename(&pos));
-            for decl in decls {
+            for NamedDeclWithHash { decl, hash } in decls {
                 let keep = match decl {
                     NamedDecl::Class(name, _) | NamedDecl::Typedef(name, _) => {
                         seen_types.insert(*name)
@@ -1573,27 +1634,27 @@ pub(crate) mod local_memory {
                     NamedDecl::Class(name, d) => {
                         lfu_cache::find_or_add(&lm.shallow_decl_cache, *name, || {
                             self.add_extends_dep_edges(*name, d);
-                            Some(Arc::new(d.clone()))
+                            Some(crate::ctx::stored_decl(d.clone(), *hash))
                         });
                     }
                     NamedDecl::Fun(name, d) => {
                         lfu_cache::find_or_add(&lm.decl_cache, Key::FunDecl(*name), || {
-                            Some(Value::Fun(Arc::new(d.clone())))
+                            Some(Value::Fun(crate::ctx::stored_decl(d.clone(), *hash)))
                         });
                     }
                     NamedDecl::Typedef(name, d) => {
                         lfu_cache::find_or_add(&lm.decl_cache, Key::TypedefDecl(*name), || {
-                            Some(Value::Typedef(Arc::new(d.clone())))
+                            Some(Value::Typedef(crate::ctx::stored_decl(d.clone(), *hash)))
                         });
                     }
                     NamedDecl::Const(name, d) => {
                         lfu_cache::find_or_add(&lm.decl_cache, Key::GconstDecl(*name), || {
-                            Some(Value::Gconst(Arc::new(d.clone())))
+                            Some(Value::Gconst(crate::ctx::stored_decl(d.clone(), *hash)))
                         });
                     }
                     NamedDecl::Module(name, d) => {
                         lfu_cache::find_or_add(&lm.decl_cache, Key::ModuleDecl(*name), || {
-                            Some(Value::Module(Arc::new(d.clone())))
+                            Some(Value::Module(crate::ctx::stored_decl(d.clone(), *hash)))
                         });
                     }
                 }
@@ -1632,7 +1693,7 @@ pub(crate) mod local_memory {
         /// `Naming_provider.get_class_path` and friends.
         fn path_of(v: &naming::View<'_>, key: Self::K) -> Option<crate::relative_path::RelativePath>;
         /// `Shallow_decl_defs.to_*_decl_opt` of a decl named `key`.
-        fn extract(decl: &NamedDecl<R>, key: Self::K) -> Option<Self::V>;
+        fn extract(entry: &NamedDeclWithHash<R>, key: Self::K) -> Option<Self::V>;
     }
 
     fn decl_find_or_add<V>(
@@ -1648,7 +1709,7 @@ pub(crate) mod local_memory {
     struct ClassK;
     impl Kind for ClassK {
         type K = TypeName;
-        type V = Arc<ShallowClass<R>>;
+        type V = crate::ctx::StoredDecl<ShallowClass<R>>;
         fn find_or_add(lm: &LocalMemory, key: TypeName, default: &mut dyn FnMut() -> Option<Self::V>) -> Option<Self::V> {
             lfu_cache::find_or_add(&lm.shallow_decl_cache, key, default)
         }
@@ -1664,9 +1725,9 @@ pub(crate) mod local_memory {
                 Some(_) | None => None,
             }
         }
-        fn extract(decl: &NamedDecl<R>, key: TypeName) -> Option<Self::V> {
-            match decl {
-                NamedDecl::Class(name, d) if *name == key => Some(Arc::new(d.clone())),
+        fn extract(entry: &NamedDeclWithHash<R>, key: TypeName) -> Option<Self::V> {
+            match &entry.decl {
+                NamedDecl::Class(name, d) if *name == key => Some(crate::ctx::stored_decl(d.clone(), entry.hash)),
                 _ => None,
             }
         }
@@ -1675,7 +1736,7 @@ pub(crate) mod local_memory {
     struct TypedefK;
     impl Kind for TypedefK {
         type K = TypeName;
-        type V = Arc<TypedefDecl<R>>;
+        type V = crate::ctx::StoredDecl<TypedefDecl<R>>;
         fn find_or_add(lm: &LocalMemory, key: TypeName, default: &mut dyn FnMut() -> Option<Self::V>) -> Option<Self::V> {
             decl_find_or_add(lm, Key::TypedefDecl(key), default, Value::Typedef, |v| match v {
                 Value::Typedef(d) => Some(d),
@@ -1696,9 +1757,9 @@ pub(crate) mod local_memory {
                 Some(_) | None => None,
             }
         }
-        fn extract(decl: &NamedDecl<R>, key: TypeName) -> Option<Self::V> {
-            match decl {
-                NamedDecl::Typedef(name, d) if *name == key => Some(Arc::new(d.clone())),
+        fn extract(entry: &NamedDeclWithHash<R>, key: TypeName) -> Option<Self::V> {
+            match &entry.decl {
+                NamedDecl::Typedef(name, d) if *name == key => Some(crate::ctx::stored_decl(d.clone(), entry.hash)),
                 _ => None,
             }
         }
@@ -1707,7 +1768,7 @@ pub(crate) mod local_memory {
     struct FunK;
     impl Kind for FunK {
         type K = FunName;
-        type V = Arc<FunDecl<R>>;
+        type V = crate::ctx::StoredDecl<FunDecl<R>>;
         fn find_or_add(lm: &LocalMemory, key: FunName, default: &mut dyn FnMut() -> Option<Self::V>) -> Option<Self::V> {
             decl_find_or_add(lm, Key::FunDecl(key), default, Value::Fun, |v| match v {
                 Value::Fun(d) => Some(d),
@@ -1723,9 +1784,9 @@ pub(crate) mod local_memory {
         fn path_of(v: &naming::View<'_>, key: FunName) -> Option<crate::relative_path::RelativePath> {
             naming::get_fun_pos(v, key.as_str()).map(|pos| crate::file_info::get_pos_filename(&pos))
         }
-        fn extract(decl: &NamedDecl<R>, key: FunName) -> Option<Self::V> {
-            match decl {
-                NamedDecl::Fun(name, d) if *name == key => Some(Arc::new(d.clone())),
+        fn extract(entry: &NamedDeclWithHash<R>, key: FunName) -> Option<Self::V> {
+            match &entry.decl {
+                NamedDecl::Fun(name, d) if *name == key => Some(crate::ctx::stored_decl(d.clone(), entry.hash)),
                 _ => None,
             }
         }
@@ -1734,7 +1795,7 @@ pub(crate) mod local_memory {
     struct ConstK;
     impl Kind for ConstK {
         type K = ConstName;
-        type V = Arc<ConstDecl<R>>;
+        type V = crate::ctx::StoredDecl<ConstDecl<R>>;
         fn find_or_add(lm: &LocalMemory, key: ConstName, default: &mut dyn FnMut() -> Option<Self::V>) -> Option<Self::V> {
             decl_find_or_add(lm, Key::GconstDecl(key), default, Value::Gconst, |v| match v {
                 Value::Gconst(d) => Some(d),
@@ -1750,9 +1811,9 @@ pub(crate) mod local_memory {
         fn path_of(v: &naming::View<'_>, key: ConstName) -> Option<crate::relative_path::RelativePath> {
             naming::get_const_pos(v, key.as_str()).map(|pos| crate::file_info::get_pos_filename(&pos))
         }
-        fn extract(decl: &NamedDecl<R>, key: ConstName) -> Option<Self::V> {
-            match decl {
-                NamedDecl::Const(name, d) if *name == key => Some(Arc::new(d.clone())),
+        fn extract(entry: &NamedDeclWithHash<R>, key: ConstName) -> Option<Self::V> {
+            match &entry.decl {
+                NamedDecl::Const(name, d) if *name == key => Some(crate::ctx::stored_decl(d.clone(), entry.hash)),
                 _ => None,
             }
         }
@@ -1761,7 +1822,7 @@ pub(crate) mod local_memory {
     struct ModuleK;
     impl Kind for ModuleK {
         type K = ModuleName;
-        type V = Arc<ModuleDecl<R>>;
+        type V = crate::ctx::StoredDecl<ModuleDecl<R>>;
         fn find_or_add(lm: &LocalMemory, key: ModuleName, default: &mut dyn FnMut() -> Option<Self::V>) -> Option<Self::V> {
             decl_find_or_add(lm, Key::ModuleDecl(key), default, Value::Module, |v| match v {
                 Value::Module(d) => Some(d),
@@ -1777,9 +1838,9 @@ pub(crate) mod local_memory {
         fn path_of(v: &naming::View<'_>, key: ModuleName) -> Option<crate::relative_path::RelativePath> {
             naming::get_module_pos(v, key.as_str()).map(|pos| crate::file_info::get_pos_filename(&pos))
         }
-        fn extract(decl: &NamedDecl<R>, key: ModuleName) -> Option<Self::V> {
-            match decl {
-                NamedDecl::Module(name, d) if *name == key => Some(Arc::new(d.clone())),
+        fn extract(entry: &NamedDeclWithHash<R>, key: ModuleName) -> Option<Self::V> {
+            match &entry.decl {
+                NamedDecl::Module(name, d) if *name == key => Some(crate::ctx::stored_decl(d.clone(), entry.hash)),
                 _ => None,
             }
         }
@@ -1899,11 +1960,11 @@ pub(crate) mod local_memory {
 #[cfg(feature = "port")]
 #[derive(Clone, Debug, Default)]
 pub struct OldDefs {
-    pub classes: std::collections::BTreeMap<String, Option<Arc<ShallowClass<R>>>>,
-    pub funs: std::collections::BTreeMap<String, Option<Arc<FunDecl<R>>>>,
-    pub typedefs: std::collections::BTreeMap<String, Option<Arc<TypedefDecl<R>>>>,
-    pub consts: std::collections::BTreeMap<String, Option<Arc<ConstDecl<R>>>>,
-    pub modules: std::collections::BTreeMap<String, Option<Arc<ModuleDecl<R>>>>,
+    pub classes: std::collections::BTreeMap<String, Option<StoredDecl<ShallowClass<R>>>>,
+    pub funs: std::collections::BTreeMap<String, Option<StoredDecl<FunDecl<R>>>>,
+    pub typedefs: std::collections::BTreeMap<String, Option<StoredDecl<TypedefDecl<R>>>>,
+    pub consts: std::collections::BTreeMap<String, Option<StoredDecl<ConstDecl<R>>>>,
+    pub modules: std::collections::BTreeMap<String, Option<StoredDecl<ModuleDecl<R>>>>,
 }
 
 /// The old entries of the decl heaps (`Shared_mem` `oldify`: the
@@ -1911,11 +1972,11 @@ pub struct OldDefs {
 #[cfg(feature = "port")]
 #[derive(Default)]
 struct OldDecls {
-    classes: hash::HashMap<TypeName, Arc<ShallowClass<R>>>,
-    funs: hash::HashMap<FunName, Arc<FunDecl<R>>>,
-    typedefs: hash::HashMap<TypeName, Arc<TypedefDecl<R>>>,
-    consts: hash::HashMap<ConstName, Arc<ConstDecl<R>>>,
-    modules: hash::HashMap<ModuleName, Arc<ModuleDecl<R>>>,
+    classes: hash::HashMap<TypeName, Arc<StoredDecl<ShallowClass<R>>>>,
+    funs: hash::HashMap<FunName, Arc<StoredDecl<FunDecl<R>>>>,
+    typedefs: hash::HashMap<TypeName, Arc<StoredDecl<TypedefDecl<R>>>>,
+    consts: hash::HashMap<ConstName, Arc<StoredDecl<ConstDecl<R>>>>,
+    modules: hash::HashMap<ModuleName, Arc<StoredDecl<ModuleDecl<R>>>>,
 }
 
 /// `ShallowStoreWithChanges::oldify` for one store: a name with a live
@@ -1963,11 +2024,11 @@ fn oldify<K, T>(
 /// `ShallowStoreWithChanges::get_old` for one store.
 #[cfg(feature = "port")]
 fn get_old<K, T>(
-    store: &DeclMap<K, T>,
-    old: &hash::HashMap<K, Arc<T>>,
+    store: &ShallowMap<K, T>,
+    old: &hash::HashMap<K, Arc<StoredDecl<T>>>,
     names: &std::collections::BTreeSet<String>,
     key: impl Fn(&str) -> K,
-) -> std::collections::BTreeMap<String, Option<Arc<T>>>
+) -> std::collections::BTreeMap<String, Option<StoredDecl<T>>>
 where
     K: std::hash::Hash + Eq,
 {
@@ -1979,7 +2040,7 @@ where
                 Some(heap) => heap.get_old(&k),
                 None => old.get(&k).cloned(),
             };
-            (name.clone(), found)
+            (name.clone(), found.map(|v| (*v).clone()))
         })
         .collect()
 }
@@ -2858,10 +2919,10 @@ impl Ctx {
             }
             let (pos, kind, name_type) = if bound.is_typedef {
                 let decl = stores.typedefs.get(bound.name).unwrap();
-                (decl.map(|decl| decl.pos.clone()), KindOfTypeAlias::TTypedef, NameTypeAlias::Typedef)
+                (decl.map(|decl| decl.decl.pos.clone()), KindOfTypeAlias::TTypedef, NameTypeAlias::Typedef)
             } else {
                 let decl = stores.classes.get(bound.name).unwrap();
-                (decl.map(|decl| decl.name.pos().clone()), KindOfTypeAlias::TClass, NameTypeAlias::Class)
+                (decl.map(|decl| decl.decl.name.pos().clone()), KindOfTypeAlias::TClass, NameTypeAlias::Class)
             };
             let pos = match pos {
                 Some(pos) => Pos::Full(pos),
@@ -2877,7 +2938,7 @@ impl Ctx {
                 return table.add_fun(bound.name, pos);
             }
             let pos = match stores.funs.get(bound.name).unwrap() {
-                Some(decl) => Pos::Full(decl.pos.clone()),
+                Some(decl) => Pos::Full(decl.decl.pos.clone()),
                 None => Pos::File(NameTypeAlias::Fun, bound.order.file),
             };
             table.add_fun(bound.name, pos)
@@ -2891,7 +2952,7 @@ impl Ctx {
                 return table.add_const(*name, pos);
             }
             let pos = match stores.consts.get(*name).unwrap() {
-                Some(decl) => Pos::Full(decl.pos.clone()),
+                Some(decl) => Pos::Full(decl.decl.pos.clone()),
                 None => Pos::File(NameTypeAlias::Const, order.file),
             };
             table.add_const(*name, pos)
@@ -2905,7 +2966,7 @@ impl Ctx {
                 return table.add_module(*name, pos);
             }
             let pos = match stores.modules.get(*name).unwrap() {
-                Some(decl) => Pos::Full(decl.pos.clone()),
+                Some(decl) => Pos::Full(decl.decl.pos.clone()),
                 None => Pos::File(NameTypeAlias::Module, order.file),
             };
             table.add_module(*name, pos)
@@ -3528,7 +3589,7 @@ impl Ctx {
     /// file in the reverse naming table (`remove_naming_conflict_losers`: a
     /// name that is not bound keeps its decl), added to the stores where they
     /// have no decl for the name yet (`Shared_mem` `add` does not overwrite).
-    pub fn add_shallow_decls(&self, path: RelativePath, decls: Vec<NamedDecl<R>>) {
+    pub fn add_shallow_decls(&self, path: RelativePath, decls: Vec<NamedDeclWithHash<R>>) {
         add_shallow_decls_to(&self.decl_stores, path, decls)
     }
 
@@ -3555,8 +3616,8 @@ impl Ctx {
                 let class = stores.classes.get(name).unwrap();
                 let typedef = stores.typedefs.get(name).unwrap();
                 let (decl_file, other) = match kind {
-                    KindOfTypeAlias::TClass => (class.map(|d| file(d.name.pos())), typedef.is_some()),
-                    KindOfTypeAlias::TTypedef => (typedef.map(|d| file(&d.pos)), class.is_some()),
+                    KindOfTypeAlias::TClass => (class.map(|d| file(d.decl.name.pos())), typedef.is_some()),
+                    KindOfTypeAlias::TTypedef => (typedef.map(|d| file(&d.decl.pos)), class.is_some()),
                 };
                 if decl_file != Some(pos.path()) || other {
                     errors.borrow_mut().push(format!(
@@ -3570,19 +3631,19 @@ impl Ctx {
                 }
             },
             |name, pos| {
-                let decl_file = stores.funs.get(name).unwrap().map(|d| file(&d.pos));
+                let decl_file = stores.funs.get(name).unwrap().map(|d| file(&d.decl.pos));
                 if decl_file != Some(pos.path()) {
                     errors.borrow_mut().push(format!("fun {} bound to {:?}: decl in {:?}", name, pos.path(), decl_file))
                 }
             },
             |name, pos| {
-                let decl_file = stores.consts.get(name).unwrap().map(|d| file(&d.pos));
+                let decl_file = stores.consts.get(name).unwrap().map(|d| file(&d.decl.pos));
                 if decl_file != Some(pos.path()) {
                     errors.borrow_mut().push(format!("const {} bound to {:?}: decl in {:?}", name, pos.path(), decl_file))
                 }
             },
             |name, pos| {
-                let decl_file = stores.modules.get(name).unwrap().map(|d| file(&d.pos));
+                let decl_file = stores.modules.get(name).unwrap().map(|d| file(&d.decl.pos));
                 if decl_file != Some(pos.path()) {
                     errors.borrow_mut().push(format!("module {} bound to {:?}: decl in {:?}", name, pos.path(), decl_file))
                 }
@@ -3740,7 +3801,7 @@ fn frames_depth<K: Eq + std::hash::Hash, V: Clone>(frames: &reverse_naming::Fram
 
 /// [`Ctx::add_shallow_decls`], also used by [`LazyStore`].
 #[cfg(feature = "port")]
-fn add_shallow_decls_to(stores: &DeclStores, path: RelativePath, decls: Vec<NamedDecl<R>>) {
+fn add_shallow_decls_to(stores: &DeclStores, path: RelativePath, decls: Vec<NamedDeclWithHash<R>>) {
     // Without a reverse naming table yet (a full init that caches the
     // decls it parses, before naming), no name is bound: every decl is
     // kept, as the OCaml's empty naming heap does.
@@ -3752,7 +3813,7 @@ fn add_shallow_decls_to(stores: &DeclStores, path: RelativePath, decls: Vec<Name
     let mut seen_funs = std::collections::HashSet::new();
     let mut seen_consts = std::collections::HashSet::new();
     let mut seen_modules = std::collections::HashSet::new();
-    for decl in decls {
+    for NamedDeclWithHash { decl, hash } in decls {
         let first = match &decl {
             NamedDecl::Class(name, _) | NamedDecl::Typedef(name, _) => seen_types.insert(name.as_symbol()),
             NamedDecl::Fun(name, _) => seen_funs.insert(name.as_symbol()),
@@ -3778,11 +3839,11 @@ fn add_shallow_decls_to(stores: &DeclStores, path: RelativePath, decls: Vec<Name
             // name that already has a decl keeps it.
             let local = &stores.local_decls;
             match decl {
-                NamedDecl::Class(name, decl) => add_once(&*stores.classes, &local.classes, name, decl),
-                NamedDecl::Fun(name, decl) => add_once(&*stores.funs, &local.funs, name, decl),
-                NamedDecl::Typedef(name, decl) => add_once(&*stores.typedefs, &local.typedefs, name, decl),
-                NamedDecl::Const(name, decl) => add_once(&*stores.consts, &local.consts, name, decl),
-                NamedDecl::Module(name, decl) => add_once(&*stores.modules, &local.modules, name, decl),
+                NamedDecl::Class(name, decl) => add_once(&*stores.classes, &local.classes, name, stored_decl(decl, hash)),
+                NamedDecl::Fun(name, decl) => add_once(&*stores.funs, &local.funs, name, stored_decl(decl, hash)),
+                NamedDecl::Typedef(name, decl) => add_once(&*stores.typedefs, &local.typedefs, name, stored_decl(decl, hash)),
+                NamedDecl::Const(name, decl) => add_once(&*stores.consts, &local.consts, name, stored_decl(decl, hash)),
+                NamedDecl::Module(name, decl) => add_once(&*stores.modules, &local.modules, name, stored_decl(decl, hash)),
             }
         }
     }
@@ -3792,10 +3853,10 @@ fn add_shallow_decls_to(stores: &DeclStores, path: RelativePath, decls: Vec<Name
 /// the value goes to their top frame; `LocalChanges.add` may overwrite, but
 /// a decl is only added here where there is none).
 #[cfg(feature = "port")]
-fn add_once<K, V>(store: &dyn Store<K, Arc<V>>, frames: &reverse_naming::Frames<K, Arc<V>>, name: K, decl: V)
+fn add_once<K, V>(store: &dyn Store<K, V>, frames: &reverse_naming::Frames<K, V>, name: K, decl: V)
 where
     K: Copy + Send + Sync + std::hash::Hash + Eq,
-    V: Send + Sync,
+    V: Clone + Send + Sync,
 {
     if frames.active() {
         let present = match frames.get(&name) {
@@ -3803,12 +3864,12 @@ where
             None => store.contains_key(name).unwrap(),
         };
         if !present {
-            frames.set(name, Some(Arc::new(decl)));
+            frames.set(name, Some(decl));
         }
         return;
     }
     if !store.contains_key(name).unwrap() {
-        store.insert(name, Arc::new(decl)).unwrap()
+        store.insert(name, decl).unwrap()
     }
 }
 
@@ -3894,7 +3955,10 @@ mod tests {
         assert!(ctx.decl_stores.funs.get(FunName::new("\\f")).unwrap().is_none());
         assert!(ctx.decl_stores.folded_classes.get(c).unwrap().is_none());
         let old = ctx.get_old_defs(&ns);
-        assert!(Arc::ptr_eq(old.classes["\\C"].as_ref().unwrap(), &live));
+        assert!(Arc::ptr_eq(
+            &old.classes["\\C"].as_ref().unwrap().decl,
+            &live
+        ));
         assert!(old.classes["\\Gone"].is_none());
         assert!(old.funs["\\f"].is_some());
         // The new version of the file.
@@ -3906,7 +3970,10 @@ mod tests {
         let refolded = ctx.folded_decls.get_class(c).unwrap().unwrap();
         assert!(!Arc::ptr_eq(&folded, &refolded));
         // The old one is still there until removed.
-        assert!(Arc::ptr_eq(ctx.get_old_defs(&ns).classes["\\C"].as_ref().unwrap(), &live));
+        assert!(Arc::ptr_eq(
+            &ctx.get_old_defs(&ns).classes["\\C"].as_ref().unwrap().decl,
+            &live
+        ));
         // Oldifying a name without a live decl drops its old one.
         ctx.oldify_defs(&names(&[], &["\\f"]));
         assert!(ctx.get_old_defs(&ns).funs["\\f"].is_none());
@@ -3952,8 +4019,8 @@ mod tests {
         let f = FunName::new("\\f");
         let first = ctx.shallow_decls.get_fun(f).unwrap().unwrap();
         let stored = ctx.decl_stores.funs.get(f).unwrap().unwrap();
-        assert!(!Arc::ptr_eq(&first, &stored));
-        assert_ne!(format!("{:?}", first.ty), format!("{:?}", stored.ty));
+        assert!(!Arc::ptr_eq(&first, &stored.decl));
+        assert_ne!(format!("{:?}", first.ty), format!("{:?}", stored.decl.ty));
         // A name bound to a deleted file, or not bound, is not found.
         let a = RelativePath::new(Prefix::Root, "a.php");
         ctx.files.set(a, "<?hh\n");
@@ -4040,7 +4107,7 @@ mod tests {
         assert!(ctx.decl_stores.typedefs.get(TypeName::new("\\G")).unwrap().is_some());
         // A name that has a decl keeps it (`Shared_mem` `add`).
         let d = ctx.decl_stores.classes.get(TypeName::new("\\D")).unwrap().unwrap();
-        assert_eq!(d.methods.len(), 0);
+        assert_eq!(d.decl.methods.len(), 0);
         // A name that is not bound keeps its decl.
         ctx.files.set(b, "<?hh\nclass E {}\n");
         ctx.add_shallow_decls(b, ctx.decl_parser.parse(b).unwrap());

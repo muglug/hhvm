@@ -129,7 +129,7 @@ pub fn is_enum_or_classish(env: &Env, ty: &Ty) -> bool {
 
 /// Whether the field is the string literal `name` (`TSFlit_str (_, name)`).
 fn is_lit_str(field: &t_shape_map::Key, name: &str) -> bool {
-    match &field.0 {
+    match field.declaration() {
         TshapeFieldName::TSFlitStr(PosByteString(_, s)) => s == name,
         TshapeFieldName::TSFregexGroup(_) | TshapeFieldName::TSFclassConst(_, _) => false,
     }

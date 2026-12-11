@@ -238,9 +238,6 @@ pub mod special_functions {
 
     pub const CLASSNAME_TO_CLASS: &str = "\\HH\\classname_to_class";
 
-    pub const CLASSNAME_TO_CLASS_STRICT_ISOLATION_BACKDOOR: &str =
-        "\\HH\\classname_to_class_strict_isolation_backdoor";
-
     pub const EXIT: &str = pseudo_functions::EXIT;
 
     pub const GET_CLASS_FROM_TYPE: &str = "\\HH\\ReifiedGenerics\\get_class_from_type";
@@ -259,7 +256,6 @@ pub mod special_functions {
 
     pub const ALL_SPECIAL_FUNCTIONS: &[&str] = &[
         CLASSNAME_TO_CLASS,
-        CLASSNAME_TO_CLASS_STRICT_ISOLATION_BACKDOOR,
         EXIT,
         GET_CLASS_FROM_TYPE,
         GLOBAL_GET,
@@ -466,10 +462,6 @@ mod tests {
         assert_eq!(capabilities::RX_LOCAL, format!("{}Local", capabilities::RX));
         for (name, value) in [
             ("classname_to_class", special_functions::CLASSNAME_TO_CLASS),
-            (
-                "classname_to_class_strict_isolation_backdoor",
-                special_functions::CLASSNAME_TO_CLASS_STRICT_ISOLATION_BACKDOOR,
-            ),
             ("get_class_from_type", special_functions::GET_CLASS_FROM_TYPE),
             ("global_get", special_functions::GLOBAL_GET),
             ("global_set", special_functions::GLOBAL_SET),

@@ -51,6 +51,7 @@ harness = false
 required-features = ["server"]
 
 [dependencies]
+hh24_types = { path = "../utils/hh24_types" }
 dhat = { version = "0.3", optional = true }
 bincode = { version = "2", features = ["serde"] }
 special_names = { path = "../hackrs/special_names/cargo/special_names" }
@@ -120,7 +121,6 @@ inotify = { version = "0.11.5", default-features = false }
 notify = "8.2.2"
 
 [dev-dependencies]
-hh24_types = { path = "../utils/hh24_types" }
 names = { path = "../naming/names_rust" }
 
 [features]

@@ -395,70 +395,67 @@ pub fn check_erased_generics(
     params: &[nast::FunParam],
     ret: &nast::TypeHint,
 ) {
-    if env::get_tcopt(env).tco_ban_memoize_erased_generic_return {
-        // `Option.first_some a b`: both are computed, `b` first.
-        let attr_pos_lsb =
-            naming_attributes::mem_pos(sn::user_attributes::MEMOIZE_LSB, user_attributes);
-        let attr_pos = naming_attributes::mem_pos(sn::user_attributes::MEMOIZE, user_attributes)
-            .or(attr_pos_lsb);
-        match (attr_pos, crate::aast::hint_of_type_hint(ret)) {
-            (Some(attr_pos), Some(hint)) => {
-                let ret_ty = crate::decl_hint::hint(&env.decl_env, hint);
-                let erased: Vec<&nast::Tparam> = tparams
-                    .iter()
-                    .filter(|tp| match tp.reified {
-                        aast::ReifyKind::Reified => false,
-                        aast::ReifyKind::Erased | aast::ReifyKind::SoftReified => true,
-                    })
-                    .collect();
-                let (positive, negative) =
-                    crate::typing_variance::get_positive_negative_generics(
-                        &erased.iter().map(|tp| tp.name.1.clone()).collect(),
-                        false,
+    // `Option.first_some a b`: both are computed, `b` first.
+    let attr_pos_lsb =
+        naming_attributes::mem_pos(sn::user_attributes::MEMOIZE_LSB, user_attributes);
+    let attr_pos =
+        naming_attributes::mem_pos(sn::user_attributes::MEMOIZE, user_attributes).or(attr_pos_lsb);
+    match (attr_pos, crate::aast::hint_of_type_hint(ret)) {
+        (Some(attr_pos), Some(hint)) => {
+            let ret_ty = crate::decl_hint::hint(&env.decl_env, hint);
+            let erased: Vec<&nast::Tparam> = tparams
+                .iter()
+                .filter(|tp| match tp.reified {
+                    aast::ReifyKind::Reified => false,
+                    aast::ReifyKind::Erased | aast::ReifyKind::SoftReified => true,
+                })
+                .collect();
+            let (positive, negative) = crate::typing_variance::get_positive_negative_generics(
+                &erased.iter().map(|tp| tp.name.1.clone()).collect(),
+                false,
+                env,
+                (im::OrdMap::new(), im::OrdMap::new()),
+                &ret_ty,
+            );
+            for tp in erased.iter() {
+                let ast_defs::Id(pos, tparam_name) = &tp.name;
+                let report = |via_param: Option<Pos>| {
+                    typing_error_utils::add_typing_error(
+                        &typing_error::primary(primary::T::MemoizeErasedGenericReturn {
+                            pos: pos.clone(),
+                            tparam_name: tparam_name.clone(),
+                            attr_pos: attr_pos.clone(),
+                            via_param,
+                        }),
                         env,
-                        (im::OrdMap::new(), im::OrdMap::new()),
-                        &ret_ty,
-                    );
-                for tp in erased.iter() {
-                    let ast_defs::Id(pos, tparam_name) = &tp.name;
-                    let report = |via_param: Option<Pos>| {
-                        typing_error_utils::add_typing_error(
-                            &typing_error::primary(primary::T::MemoizeErasedGenericReturn {
-                                pos: pos.clone(),
-                                tparam_name: tparam_name.clone(),
-                                attr_pos: attr_pos.clone(),
-                                via_param,
-                            }),
-                            env,
-                        )
-                    };
-                    if negative.contains_key(tparam_name) {
-                        report(None)
-                    } else if positive.contains_key(tparam_name) {
-                        let via = params.iter().find_map(|param| {
-                            crate::aast::hint_of_type_hint(&param.type_hint)
-                                .as_ref()
-                                .and_then(|hint| {
-                                    if under_instance_key(
-                                        env,
-                                        tparam_name,
-                                        10,
-                                        &crate::decl_hint::hint(&env.decl_env, hint),
-                                    ) {
-                                        Some(param.pos.clone())
-                                    } else {
-                                        None
-                                    }
-                                })
-                        });
-                        if let Some(p) = via {
-                            report(Some(p))
-                        }
+                    )
+                };
+                if negative.contains_key(tparam_name) {
+                    report(None)
+                } else if positive.contains_key(tparam_name) {
+                    let via = params.iter().find_map(|param| {
+                        crate::aast::hint_of_type_hint(&param.type_hint)
+                            .as_ref()
+                            .and_then(|hint| {
+                                if under_instance_key(
+                                    env,
+                                    tparam_name,
+                                    10,
+                                    &crate::decl_hint::hint(&env.decl_env, hint),
+                                ) {
+                                    Some(param.pos.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                    });
+                    if let Some(p) = via {
+                        report(Some(p))
                     }
                 }
             }
-            _ => {}
         }
+        _ => {}
     }
 }
 

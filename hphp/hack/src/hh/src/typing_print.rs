@@ -1176,7 +1176,7 @@ mod full {
                     ty: sft_ty,
                 } = field;
                 let is_nothing = is_nothing(sft_ty);
-                let key_delim = || match &shape_map_key.0 {
+                let key_delim = || match shape_map_key.declaration() {
                     TshapeFieldName::TSFlitStr(_) => text("'"),
                     _ => Doc::Nothing,
                 };
@@ -2235,7 +2235,7 @@ mod full {
                         // `TShapeMap.elements`: the bindings from the last to the first.
                         .rev()
                         .map(|(key, field)| {
-                            let key_delim = || match &key.0 {
+                            let key_delim = || match key.declaration() {
                                 TshapeFieldName::TSFlitStr(_) => text("'"),
                                 _ => Doc::Nothing,
                             };
@@ -2695,7 +2695,7 @@ mod error_string {
                                 // `TShapeMap.elements`: the bindings from the last to the first.
                                 .rev()
                                 .map(|(key, field)| {
-                                    let key_delim = match &key.0 {
+                                    let key_delim = match key.declaration() {
                                         TshapeFieldName::TSFlitStr(_) => "'",
                                         _ => "",
                                     };

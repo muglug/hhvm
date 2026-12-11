@@ -327,7 +327,7 @@ dependencies = [
  "miniz_oxide",
  "object 0.40.0",
  "rustc-demangle",
- "windows-link",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2353,7 +2353,7 @@ dependencies = [
  "clap",
  "gen_hhi_contents_lib",
  "generate_hhi_lib",
- "walkdir",
+ "walkdir 3.1.0",
 ]
 
 [[package]]
@@ -3080,7 +3080,7 @@ dependencies = [
  "libc",
  "log",
  "wasi",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3288,8 +3288,8 @@ dependencies = [
  "notify-types",
  "objc2-core-foundation",
  "objc2-core-services",
- "walkdir",
- "windows-sys",
+ "walkdir 2.5.1",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4625,6 +4625,7 @@ dependencies = [
  "anyhow",
  "datastore",
  "decl_parser",
+ "hh24_types",
  "itertools 0.15.0",
  "naming_provider",
  "oxidized",
@@ -5578,6 +5579,16 @@ dependencies = [
  "num-traits",
  "serde",
  "wincode",
+]
+
+[[package]]
+name = "walkdir"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
+dependencies = [
+ "same-file",
+ "winapi-util",
 ]
 
 [[package]]

@@ -28,6 +28,7 @@ use std::sync::Arc;
 use ::file_provider::FileProvider as _;
 use pos::TypeName;
 use ty::decl::shallow::NamedDecl;
+use ty::decl::shallow::NamedDeclWithHash;
 
 use crate::ctx::Ctx;
 use crate::ctx::R;
@@ -52,7 +53,10 @@ pub fn make_env(ctx: &Arc<Ctx>, fn_: &relative_path::T) {
 /// The parse of `direct_decl_parse_and_cache`: the decls of the file in
 /// lexical order, `None` when it cannot be read (`get_file_contents` gives
 /// `None`).
-pub fn direct_decl_parse(ctx: &Arc<Ctx>, fn_: &relative_path::T) -> Option<Vec<NamedDecl<R>>> {
+pub fn direct_decl_parse(
+    ctx: &Arc<Ctx>,
+    fn_: &relative_path::T,
+) -> Option<Vec<NamedDeclWithHash<R>>> {
     let path = pos::RelativePath::from(fn_);
     let text = ctx.files.get(path).ok()?;
     ctx.decl_parser.parse_with_text(path, &text).ok()
@@ -62,17 +66,17 @@ pub fn direct_decl_parse(ctx: &Arc<Ctx>, fn_: &relative_path::T) -> Option<Vec<N
 /// (`Direct_decl_utils.cache_decls`: `dedup_decls`, then
 /// `remove_naming_conflict_losers`): the decls of the names bound to the
 /// file.
-pub fn cache_decls(ctx: &Arc<Ctx>, fn_: &relative_path::T, decls: Vec<NamedDecl<R>>) {
+pub fn cache_decls(ctx: &Arc<Ctx>, fn_: &relative_path::T, decls: Vec<NamedDeclWithHash<R>>) {
     ctx.add_shallow_decls(pos::RelativePath::from(fn_), decls)
 }
 
 /// The classes of `decls` (in lexical order), in the order of `pfh_decls`
 /// (the reverse).
-pub fn classes_of_decls(decls: &[NamedDecl<R>]) -> Vec<TypeName> {
+pub fn classes_of_decls(decls: &[NamedDeclWithHash<R>]) -> Vec<TypeName> {
     decls
         .iter()
         .rev()
-        .filter_map(|decl| match decl {
+        .filter_map(|decl| match &decl.decl {
             NamedDecl::Class(name, _) => Some(*name),
             _ => None,
         })

@@ -37,6 +37,12 @@ impl<T: ?Sized> PhysEqual for std::sync::Arc<T> {
     }
 }
 
+impl<T> PhysEqual for crate::ctx::StoredDecl<T> {
+    fn phys_equal(&self, other: &Self) -> bool {
+        self.hash == other.hash && std::sync::Arc::ptr_eq(&self.decl, &other.decl)
+    }
+}
+
 /// `entry`
 struct Entry<V> {
     frequency: usize,

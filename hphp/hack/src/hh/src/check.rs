@@ -171,14 +171,14 @@ pub fn declare_job(input: DeclareInput) -> Vec<(usize, ParsedNames)> {
         let info = input
             .want_infos
             .then(|| crate::direct_decl_service::decls_to_fileinfo(&path.into(), &hashed_file));
-        let decls: Vec<ty::decl::shallow::NamedDecl<crate::ctx::R>> = hashed_file
+        let decls: Vec<ty::decl::shallow::NamedDeclWithHash<crate::ctx::R>> = hashed_file
             .into_iter()
-            .map(|(name, decl, _)| ty::decl::shallow::NamedDecl::from((name, decl)))
+            .map(ty::decl::shallow::NamedDeclWithHash::from)
             .collect();
         let names = decls
             .iter()
             .map(|d| {
-                let (k, n) = crate::ctx::DeclKind::of_decl(d);
+                let (k, n) = crate::ctx::DeclKind::of_decl(&d.decl);
                 (k, n.to_string())
             })
             .collect();
@@ -219,7 +219,9 @@ fn declare_files_on_threads(
     ctx: &Ctx,
     paths: &[RelativePath],
     stats: &mut Stats,
-    on_file: Option<&(dyn Fn(RelativePath, &oxidized::direct_decl_parser::ParsedFileWithHashes) + Sync)>,
+    on_file: Option<
+        &(dyn Fn(RelativePath, &oxidized::direct_decl_parser::ParsedFileWithHashes) + Sync),
+    >,
 ) {
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
@@ -249,7 +251,7 @@ fn declare_files_on_threads(
                         on_file(path, &hashed_file);
                         hashed_file
                             .into_iter()
-                            .map(|(name, decl, _)| ty::decl::shallow::NamedDecl::from((name, decl)))
+                            .map(ty::decl::shallow::NamedDeclWithHash::from)
                             .collect()
                     }
                     None => match ctx.decl_parser.parse_with_text(path, &text) {

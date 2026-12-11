@@ -16,6 +16,7 @@ use bstr::BString;
 use oxidized::direct_decl_parser::ParsedFileWithHashes;
 use rayon::prelude::*;
 use ty::decl::shallow::NamedDecl;
+use ty::decl::shallow::NamedDeclWithHash;
 
 use crate::ctx::Ctx;
 use crate::ctx::R;
@@ -62,7 +63,8 @@ pub fn direct_decl_parse_and_cache(
         path,
         hashed_file
             .iter()
-            .map(|(name, decl, _)| NamedDecl::from((name.clone(), decl.clone())))
+            .cloned()
+            .map(NamedDeclWithHash::from)
             .collect(),
     );
     Some(hashed_file)
@@ -97,23 +99,20 @@ pub fn decls_to_fileinfo(fn_: &RelativePath, parsed_file: &ParsedFileWithHashes)
     }
 }
 
-/// The `File_info.t` of the decls of a file as `Ctx::declare_file` gets
-/// them (hackrs decls, in lexical order): what [`decls_to_fileinfo`] gives,
-/// without the hashes, which these decls do not have (`decl_hash` and
-/// `position_free_decl_hash` are `None`; nothing the daemon does reads
-/// them: they are for saved states).
+/// Builds file info from declarations in lexical order. Each symbol retains its
+/// declaration hash. The position-free file hash is available only on the parsed file.
 pub fn file_info_of_decls(
     path: pos::RelativePath,
-    decls: &[NamedDecl<R>],
+    decls: &[NamedDeclWithHash<R>],
     mode: Option<file_info::Mode>,
 ) -> file_info::T {
     let _ = path;
     let mut ids = file_info::empty_ids();
-    for decl in decls {
+    for NamedDeclWithHash { decl, hash } in decls {
         let info = |name: &str, pos: &pos::BPos| file_info::Id {
             pos: file_info::Pos::Full(pos.clone().into()),
             name: name.to_string(),
-            decl_hash: None,
+            decl_hash: Some(hash.as_u64() as i64),
         };
         match decl {
             NamedDecl::Class(name, c) => ids.classes.push(info(name.as_str(), c.name.pos())),

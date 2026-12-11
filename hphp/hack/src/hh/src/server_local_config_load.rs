@@ -143,6 +143,7 @@ pub fn default() -> T {
         only_fetch_remote_old_decl_during_init: true,
         remote_old_decl_fetching_include_non_class: false,
         populate_old_decl_hashes: false,
+        validate_old_decl_hashes: false,
         disable_rust_provider_shallow_decl_invalidation: false,
         enable_annotation_agnostic_decl_diffing: false,
         skip_hierarchy_checks: false,
@@ -194,7 +195,7 @@ pub fn default() -> T {
         dump_tast_hashes: false,
         dump_tasts: vec![],
         hack_warnings: true,
-        warnings_default_all: false,
+        warnings_default_all: true,
         warnings_in_sandcastle: true,
         package_config_strict_validation: false,
         // Fields primarily for hh_conf equivalence testing
@@ -806,6 +807,12 @@ fn load_(
         current_version,
         &config,
     );
+    let validate_old_decl_hashes = bool_if_min_version(
+        config_keys::hhconf::VALIDATE_OLD_DECL_HASHES,
+        default.validate_old_decl_hashes,
+        current_version,
+        &config,
+    );
     let disable_rust_provider_shallow_decl_invalidation = bool_if_min_version(
         config_keys::hhconf::DISABLE_RUST_PROVIDER_SHALLOW_DECL_INVALIDATION,
         default.disable_rust_provider_shallow_decl_invalidation,
@@ -1333,6 +1340,7 @@ fn load_(
         only_fetch_remote_old_decl_during_init,
         remote_old_decl_fetching_include_non_class,
         populate_old_decl_hashes,
+        validate_old_decl_hashes,
         disable_rust_provider_shallow_decl_invalidation,
         enable_annotation_agnostic_decl_diffing,
         skip_hierarchy_checks,
@@ -1496,6 +1504,7 @@ pub fn to_rollout_flags(options: &T) -> RolloutFlags {
         remote_old_decl_fetching_include_non_class: options
             .remote_old_decl_fetching_include_non_class,
         populate_old_decl_hashes: options.populate_old_decl_hashes,
+        validate_old_decl_hashes: options.validate_old_decl_hashes,
         disable_rust_provider_shallow_decl_invalidation: options
             .disable_rust_provider_shallow_decl_invalidation,
         enable_annotation_agnostic_decl_diffing: options.enable_annotation_agnostic_decl_diffing,

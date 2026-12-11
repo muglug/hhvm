@@ -520,7 +520,7 @@ pub fn parse_without_command(
     command: &str,
 ) -> Result<Vec<String>, Raised> {
     let mut args = vec![];
-    parse_options(options, usage, &mut |arg| {
+    parse_options(options, usage, &Cell::new(0), &mut |arg| {
         args.push(arg);
         Ok(())
     })?;
@@ -533,14 +533,14 @@ pub fn parse_without_command(
 fn parse_options(
     options: Vec<Entry<'_>>,
     usage: &str,
+    current: &Cell<usize>,
     on_anon_arg: &mut dyn FnMut(String) -> Res,
 ) -> Result<(), Raised> {
     let argv = ocaml_sys::argv();
     let mut speclist = ocaml_arg::align(options, None);
-    let current = Cell::new(0);
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         ocaml_arg::parse_argv(
-            Some(&current),
+            Some(current),
             &argv,
             &mut speclist,
             on_anon_arg,
@@ -690,6 +690,8 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     let argv0 = ocaml_sys::argv().first().cloned().unwrap_or_default();
     // arg parse output refs
     let autostart = Cell::new(true);
+    let current = Cell::new(0);
+    let complaints = RefCell::new(Vec::new());
     let config: RefCell<Vec<(String, String)>> = RefCell::new(vec![]);
     let custom_telemetry_data: RefCell<Vec<(String, String)>> = RefCell::new(vec![]);
     let custom_hhi_path: RefCell<Option<String>> = RefCell::new(None);
@@ -963,6 +965,24 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
             })),
             " automatically start hh_server if it's not running (default: true)",
             (ArgNonUserFacing, HelpOptions),
+        ),
+        opt(
+            "--complain",
+            Spec::String(Box::new(|_| {
+                // Arg accepts both `--complain value` and `--complain=value`.
+                // Keep the original bytes for the length and UTF-8 checks.
+                let option = ocaml_sys::argv_os_at(current.get()).expect("parsed option");
+                let description = match option.as_encoded_bytes().strip_prefix(b"--complain=") {
+                    Some(bytes) => bytes.to_vec(),
+                    None => ocaml_sys::argv_os_at(current.get() + 1)
+                        .expect("parsed description")
+                        .into_encoded_bytes(),
+                };
+                complaints.borrow_mut().push(description);
+                Ok(())
+            })),
+            "<description> Report unexpected Hack language behaviour and exit",
+            (ArgUserFacing, HelpOptions),
         ),
         tuple_3_append(common_argspecs::config(&config), (ArgNonUserFacing, HelpOptions)),
         opt(
@@ -2208,7 +2228,7 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     };
     let mut specs = to_arg_specs(options);
     specs.insert(0, ("-".to_string(), Spec::Unit(Box::new(|| add_positional_arg("-".to_string()))), String::new()));
-    match parse_options(specs, &usage, &mut |arg| add_positional_arg(arg)) {
+    match parse_options(specs, &usage, &current, &mut |arg| add_positional_arg(arg)) {
         Ok(()) => (),
         Err(Raised::ParseError(ArgError {
             message,
@@ -2225,6 +2245,26 @@ pub fn parse_check_args(cmd: CommandKeyword, from_default: &str) -> Result<Clien
     };
 
     let args = positional_args.into_inner();
+    let complaints = complaints.into_inner();
+    if !complaints.is_empty() {
+        let bad = |message: &str| -> ! { die::bad_args(&format!("hh --complain: {message}"), None) };
+        match &complaints[..] {
+            [description] if args.is_empty() => {
+                if description.len() > 2048 {
+                    bad("description must be at most 2048 bytes");
+                }
+                if description.iter().all(|byte| matches!(byte, b' ' | b'\t'..=b'\r')) {
+                    bad("description must not be blank");
+                }
+                let description = std::str::from_utf8(description)
+                    .unwrap_or_else(|_| bad("description must be valid UTF-8"));
+                set_up_early_logger();
+                crate::hack_event_logger::complaints::log(description);
+                stdlib_exit(0)
+            }
+            _ => bad("expected exactly one description"),
+        }
+    }
     validate_check_args(&invalid_warning_codes.borrow());
 
     if output_json.get() && output_jsonl.get() {
@@ -3137,7 +3177,7 @@ mod tests {
                 );
                 // (The usage is `help ~ultrahelp:false`, without its last newline.)
                 assert!(usage.contains("\nModes (mutually exclusive; choose one; default: --status):\n"));
-                assert!(usage.ends_with("  --agent-help            show guidance for coding agents for using hh"));
+                assert!(usage.lines().any(|line| line.trim_start().starts_with("--agent-help") && line.ends_with("show guidance for coding agents for using hh")));
             }
             r => panic!("{:?}", r),
         }

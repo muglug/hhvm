@@ -73,7 +73,7 @@ pub fn print_diagnostic(error_format: Format, e: &FinalizedDiagnostic) {
 }
 
 /// The line `print_summary` prints (without its newline).
-fn summary_line(passed: bool, error_count: isize, warning_count: isize) -> String {
+pub(crate) fn summary_line(passed: bool, error_count: isize, warning_count: isize) -> String {
     let obj = yojson::T::Assoc(vec![
         ("kind".to_string(), yojson::T::String("summary".to_string())),
         ("passed".to_string(), yojson::T::Bool(passed)),

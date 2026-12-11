@@ -155,32 +155,32 @@ pub mod eval_shape {
         const_kind: shape::ShapeKeyConstValueUnresolvableConstKind,
     ) -> T {
         let const_name_coded = md_codify(&format!("{}::{}", class_name, const_name));
-        let claim = Lazy::new(move || {
-            let subject = match const_kind {
-                shape::ShapeKeyConstValueUnresolvableConstKind::Enum => {
-                    format!("Enum constant {} used as a shape key", const_name_coded)
-                }
-                shape::ShapeKeyConstValueUnresolvableConstKind::ClassConst => format!(
-                    "Class constant {} marked with `<<__ShapeKey>>`",
-                    const_name_coded
-                ),
-            };
-            Message(
-                pos,
+        use shape::ShapeKeyConstValueUnresolvableConstKind::*;
+        let requires_literal = |subject: String| {
+            (
                 format!(
-                    "{} must be initialized with a string or integer literal, or a `nameof` expression",
-                    subject
-                )
-                .into(),
+                    "{subject} must be initialized with a string or integer literal, or a `nameof` expression"
+                ),
+                "Class pointers, constant forwarding, and computed expressions are not allowed",
             )
-        });
-        let reasons = Lazy::new(move || {
-            vec![Message(
-                reason_pos,
-                "Class pointers, constant forwarding, and computed expressions are not allowed"
-                    .into(),
-            )]
-        });
+        };
+        let (msg, reason) = match const_kind {
+            Enum => requires_literal(format!(
+                "Enum constant {const_name_coded} used as a shape key"
+            )),
+            EnumClass => requires_literal(format!(
+                "Enum class constant {const_name_coded} used as a shape key"
+            )),
+            ClassConst => requires_literal(format!(
+                "Class constant {const_name_coded} marked with `<<__ShapeKey>>`"
+            )),
+            HhiEnum => (
+                format!("Built-in enum member {const_name_coded} cannot be used as a shape key"),
+                "The value in this HHI declaration may not match the runtime value",
+            ),
+        };
+        let claim = Lazy::new(move || Message(pos, msg.into()));
+        let reasons = Lazy::new(move || vec![Message(reason_pos, reason.into())]);
         create(
             Typing::ShapeKeyClassConstValueUnresolvable,
             claim,
@@ -315,31 +315,6 @@ pub mod eval_shape {
         create(Typing::InvalidShapeRemoveKey, claim, None, None)
     }
 
-    pub fn shapes_key_exists_always_true(pos: Pos, field_name: String, decl_pos: PosOrDecl) -> T {
-        let claim = Lazy::new(move || {
-            Message(
-                pos,
-                "This `Shapes::keyExists()` check is always true".into(),
-            )
-        });
-        let reasons = Lazy::new(move || {
-            vec![Message(
-                decl_pos,
-                format!(
-                    "The field {} exists because of this definition",
-                    md_codify(&field_name)
-                )
-                .into(),
-            )]
-        });
-        create(
-            Typing::ShapesKeyExistsAlwaysTrue,
-            claim,
-            Some(reasons),
-            None,
-        )
-    }
-
     pub fn shape_field_non_existence_reason(
         pos: PosOrDecl,
         name: String,
@@ -365,27 +340,6 @@ pub mod eval_shape {
                 reasons
             }),
         }
-    }
-
-    pub fn shapes_key_exists_always_false(
-        pos: Pos,
-        field_name: String,
-        decl_pos: PosOrDecl,
-        reason: shape::NothingOrUndefined,
-    ) -> T {
-        let claim = Lazy::new(move || {
-            Message(
-                pos,
-                "This `Shapes::keyExists()` check is always false".into(),
-            )
-        });
-        let reasons = shape_field_non_existence_reason(decl_pos, field_name, reason);
-        create(
-            Typing::ShapesKeyExistsAlwaysFalse,
-            claim,
-            Some(reasons),
-            None,
-        )
     }
 
     pub fn shapes_method_access_with_non_existent_field(
@@ -501,17 +455,6 @@ pub mod eval_shape {
                 witness_ty_name,
             } => shape_field_type_mismatch(pos, ty_name, witness_pos, witness_ty_name),
             shape::T::InvalidShapeRemoveKey(pos) => invalid_shape_remove_key(pos),
-            shape::T::ShapesKeyExistsAlwaysTrue {
-                pos,
-                field_name,
-                decl_pos,
-            } => shapes_key_exists_always_true(pos, field_name, decl_pos),
-            shape::T::ShapesKeyExistsAlwaysFalse {
-                pos,
-                field_name,
-                decl_pos,
-                reason,
-            } => shapes_key_exists_always_false(pos, field_name, decl_pos, reason),
             shape::T::ShapesMethodAccessWithNonExistentField {
                 pos,
                 field_name,
@@ -2622,28 +2565,6 @@ mod tests {
     #[test]
     fn shape() {
         use primary::shape;
-        // hphp/hack/test/typecheck/key_exists_optional_nothing.php.exp
-        let file = "key_exists_optional_nothing.php";
-        let t = eval_shape::to_error(
-            shape::T::ShapesKeyExistsAlwaysFalse {
-                pos: pos(file, 5, 7, 32),
-                field_name: "a".to_string(),
-                decl_pos: pos(file, 4, 15, 36),
-                reason: shape::NothingOrUndefined::Nothing(Lazy::new(move || {
-                    vec![Message(pos(file, 4, 29, 35), "It is nothing".into())]
-                })),
-            },
-            &(),
-        );
-        assert_eq!(
-            render(&t),
-            "ERROR: File \"key_exists_optional_nothing.php\", line 5, characters 7-32:\n\
-             This `Shapes::keyExists()` check is always false (Typing[4250])\n  \
-             File \"key_exists_optional_nothing.php\", line 4, characters 15-36:\n  \
-             The type of the field `a` in this shape doesn't allow any values\n  \
-             File \"key_exists_optional_nothing.php\", line 4, characters 29-35:\n  \
-             It is nothing\n"
-        );
         // hphp/hack/test/typecheck/shape_remove_key2.php.exp
         let file = "shape_remove_key2.php";
         let t = eval_shape::to_error(

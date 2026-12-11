@@ -776,13 +776,40 @@ pub enum TupleExtra {
 /// This is similar to Aast.ShapeField, but contains Pos_or_decl.t
 /// instead of Pos.t. Aast.ShapeField is used in shape expressions,
 /// while this is used in shape types.
+pub fn tshape_field_name_of_ast(
+    convert_pos: impl Fn(&Pos) -> PosOrDecl,
+    x: &ast_defs::ShapeFieldName,
+) -> TshapeFieldName {
+    match x {
+        ast_defs::ShapeFieldName::SFlitStr((p, s)) => {
+            TshapeFieldName::TSFlitStr(PosByteString(convert_pos(p), s.clone()))
+        }
+        ast_defs::ShapeFieldName::SFclassname(ast_defs::Id(p, cls)) => {
+            TshapeFieldName::TSFclassConst(
+                (convert_pos(p), cls.clone()),
+                PosString(convert_pos(p), "class".to_string()),
+            )
+        }
+        ast_defs::ShapeFieldName::SFclassConst(ast_defs::Id(pcls, cls), (pconst, const_)) => {
+            TshapeFieldName::TSFclassConst(
+                (convert_pos(pcls), cls.clone()),
+                PosString(convert_pos(pconst), const_.clone()),
+            )
+        }
+    }
+}
+
 pub mod t_shape_field {
     use super::*;
 
     pub type T = TshapeFieldName;
 
-    pub fn make(declared: TshapeFieldName) -> T {
+    pub fn make<E>(_env: &E, declared: TshapeFieldName) -> T {
         declared
+    }
+
+    pub fn declaration(field: &T) -> &TshapeFieldName {
+        field
     }
 
     pub fn pos(x: &T) -> PosOrDecl {
@@ -810,24 +837,12 @@ pub mod t_shape_field {
         }
     }
 
-    pub fn of_ast(convert_pos: impl Fn(&Pos) -> PosOrDecl, x: &ast_defs::ShapeFieldName) -> T {
-        make(match x {
-            ast_defs::ShapeFieldName::SFlitStr((p, s)) => {
-                TshapeFieldName::TSFlitStr(PosByteString(convert_pos(p), s.clone()))
-            }
-            ast_defs::ShapeFieldName::SFclassname(ast_defs::Id(p, cls)) => {
-                TshapeFieldName::TSFclassConst(
-                    (convert_pos(p), cls.clone()),
-                    PosString(convert_pos(p), "class".to_string()),
-                )
-            }
-            ast_defs::ShapeFieldName::SFclassConst(ast_defs::Id(pcls, cls), (pconst, const_)) => {
-                TshapeFieldName::TSFclassConst(
-                    (convert_pos(pcls), cls.clone()),
-                    PosString(convert_pos(pconst), const_.clone()),
-                )
-            }
-        })
+    pub fn of_ast<E>(
+        env: &E,
+        convert_pos: impl Fn(&Pos) -> PosOrDecl,
+        name: &ast_defs::ShapeFieldName,
+    ) -> T {
+        make(env, tshape_field_name_of_ast(convert_pos, name))
     }
 
     /// This ignores positions!
@@ -4051,6 +4066,7 @@ mod tests {
         assert_eq!(t_shape_field::name(&cc("A", "B")), "A::B");
         assert_eq!(t_shape_field::name(&lit("a")), "a");
         let of_ast = t_shape_field::of_ast(
+            &(),
             |p| p.clone(),
             &ast_defs::ShapeFieldName::SFclassname(ast_defs::Id(Pos::NONE, "\\C".to_string())),
         );

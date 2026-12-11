@@ -57,11 +57,12 @@ fn reason_vec_or_dict_key(p: BPos) -> R {
     R::mk(|| ReasonImpl::FromWitnessDecl(WitnessDecl::VecOrDictKey(p)))
 }
 
-/// `TShapeField.of_ast`
+/// `Shape_key.of_ast` for the compact declaration representation.
 fn tshape_field_of_ast(
-    convert_pos: impl Fn(&Pos) -> BPos,
+    env: &Env,
     name: &ast_defs::ShapeFieldName,
 ) -> (ShapeFieldNamePos<BPos>, TshapeFieldName) {
+    let convert_pos = |p: &Pos| make_decl_pos(env, p);
     match name {
         ast_defs::ShapeFieldName::SFlitStr((p, s)) => (
             ShapeFieldNamePos::Simple(convert_pos(p)),
@@ -126,7 +127,7 @@ pub fn context_hint(env: &Env, h: &Hint) -> Ty<R> {
 }
 
 /// The type of a shape field, with the key it has in the map of the fields:
-/// `(TShapeField.of_ast (Decl_env.make_decl_pos env) i.sfi_name,
+/// `(Shape_key.of_ast env (Decl_env.make_decl_pos env) i.sfi_name,
 /// shape_field_info_to_shape_field_type env i)`.
 fn shape_field_info_to_shape_field_type(
     env: &Env,
@@ -137,7 +138,7 @@ fn shape_field_info_to_shape_field_type(
         hint: sfi_hint,
         name: sfi_name,
     } = sfi;
-    let (field_name_pos, name) = tshape_field_of_ast(|p| make_decl_pos(env, p), sfi_name);
+    let (field_name_pos, name) = tshape_field_of_ast(env, sfi_name);
     (
         name,
         decl::ShapeFieldType {

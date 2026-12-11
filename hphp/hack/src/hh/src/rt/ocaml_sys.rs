@@ -55,6 +55,14 @@ pub fn argv() -> Vec<String> {
         .collect()
 }
 
+/// The original command-line bytes, before conversion to a Rust string.
+pub fn argv_os_at(index: usize) -> Option<std::ffi::OsString> {
+    ARGV_FOR_TESTING.with(|a| match &*a.borrow() {
+        Some(argv) => argv.get(index).map(Into::into),
+        None => std::env::args_os().nth(index),
+    })
+}
+
 /// Runs `f` with [`argv`] returning `argv` (on this thread).
 pub fn with_argv_for_testing<A>(argv: Vec<String>, f: impl FnOnce() -> A) -> A {
     let saved = ARGV_FOR_TESTING.with(|a| a.replace(Some(argv)));

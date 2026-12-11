@@ -293,15 +293,21 @@ fn addendum_of_decl(decl: &NamedDecl<R>) -> Option<SiAddendum> {
 /// `Direct_decl_parser.decls_to_addenda`. `decls` are in forward lexical
 /// order (as `decl_parser::DeclParser::parse` gives them, and as the OCaml's
 /// `pfh_decls` are), and so is the result.
-pub fn decls_to_addenda(decls: &[NamedDecl<R>]) -> Vec<SiAddendum> {
+pub fn decls_to_addenda(decls: &[ty::decl::shallow::NamedDeclWithHash<R>]) -> Vec<SiAddendum> {
     // NB: Must be manually kept in sync with Rust function `si_addenum::get_si_addenda`
-    decls.iter().filter_map(addendum_of_decl).collect()
+    decls
+        .iter()
+        .filter_map(|d| addendum_of_decl(&d.decl))
+        .collect()
 }
 
 /// `si_addendum::get_si_addenda` (the naming-table builder's): `decls` in
 /// forward lexical order, and so is the result.
-pub fn get_si_addenda(decls: &[NamedDecl<R>]) -> Vec<SiAddendum> {
-    decls.iter().filter_map(addendum_of_decl).collect()
+pub fn get_si_addenda(decls: &[ty::decl::shallow::NamedDeclWithHash<R>]) -> Vec<SiAddendum> {
+    decls
+        .iter()
+        .filter_map(|d| addendum_of_decl(&d.decl))
+        .collect()
 }
 
 #[cfg(test)]

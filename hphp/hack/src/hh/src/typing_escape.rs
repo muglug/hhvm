@@ -246,6 +246,37 @@ fn is_bogus_taccess(tp: &str) -> bool {
     tp.contains("::") && tp.as_bytes()[0] != b'<'
 }
 
+fn without_exact_refinements(ty: &Ty, p: &dyn Fn(&Ty) -> bool) -> Ty {
+    use crate::typing_defs_core::Exact;
+    use crate::typing_defs_core::RefinedConstBound;
+    let Ty_::Tclass(cls, Exact::Nonexact(cr), tyl) = get_node(ty) else {
+        return ty.clone();
+    };
+    if cr.cr_consts.is_empty() {
+        return ty.clone();
+    }
+    let mut cr = cr.clone();
+    let size = cr.cr_consts.len();
+    cr.cr_consts.retain(|_, rc| {
+        rc.is_ctx
+            || !matches!(&rc.bound,
+        RefinedConstBound::TRexact(bound) if find_locl_ty(bound, p).is_some())
+    });
+    if cr.cr_consts.len() == size {
+        return ty.clone();
+    }
+    mk((
+        get_reason(ty).clone(),
+        Ty_::Tclass(cls.clone(), Exact::Nonexact(cr), tyl.clone()),
+    ))
+}
+
+pub fn can_eliminate_recursive_bound(generic_name: &str, ty: &Ty) -> bool {
+    let p = |t: &Ty| matches!(get_node(t), Ty_::Tgeneric(n) if n == generic_name);
+    let stripped = without_exact_refinements(ty, &p);
+    !phys_equal(ty, &stripped) && find_locl_ty(&stripped, &p).is_none()
+}
+
 fn eliminate(
     ty_orig: &Ty,
     rtv_pos: PosOrDecl,
@@ -279,7 +310,11 @@ fn eliminate(
             (lbty, Changed::Elim(rtv_pos, name.to_string()))
         }
         Variance::Covariant => {
-            let ubs = ty_set::elements(ubs);
+            let ubs = ty_set::elements(ubs).iter().map(|ty| without_exact_refinements(ty, &|t| match get_node(t) {
+                Ty_::Tgeneric(name) => (renv.remove)(&RigidTvar::RtvTparam(name.clone())).is_some(),
+                Ty_::Tdependent(DependentType::DTexpr(id), _) => (renv.remove)(&RigidTvar::RtvDependent(*id)).is_some(),
+                _ => false,
+            })).collect::<Vec<_>>();
             let ubty: Ty = typing_intersection::intersect_list(&mut renv.env, r.clone(), &ubs);
             let elim_bogus_taccess = renv.elim_bogus_taccess;
             renv.elim_bogus_taccess = true;

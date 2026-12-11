@@ -394,6 +394,24 @@ pub mod redundant_require_this_as {
     }
 }
 
+pub mod shapes_key_exists {
+    use oxidized::pos_or_decl::PosOrDecl;
+
+    use crate::typing_error::NothingOrUndefined;
+
+    #[derive(Clone, Debug)]
+    pub enum Kind {
+        AlwaysTrue,
+        AlwaysFalse(NothingOrUndefined),
+    }
+    #[derive(Clone, Debug)]
+    pub struct T {
+        pub kind: Kind,
+        pub field_name: String,
+        pub decl_pos: PosOrDecl,
+    }
+}
+
 pub mod redundant_concurrent {
     /// `unit` in OCaml; a type of its own here, because the renderer of a
     /// warning is chosen by the type of its data (`tany_found::T` is `()`).
@@ -433,6 +451,7 @@ pub enum KindTag {
     SealedNotOverride,
     RedundantRequireThisAs,
     RedundantConcurrent,
+    ShapesKeyExists,
 }
 
 /// `('x, 'a) kind`. The only values are the constants below, one for each
@@ -578,6 +597,10 @@ impl Kind<sealed_not_override::T, Warn> {
 
 impl Kind<redundant_require_this_as::T, Warn> {
     pub const REDUNDANT_REQUIRE_THIS_AS: Self = Self::new(KindTag::RedundantRequireThisAs);
+}
+
+impl Kind<shapes_key_exists::T, Warn> {
+    pub const SHAPES_KEY_EXISTS: Self = Self::new(KindTag::ShapesKeyExists);
 }
 
 impl Kind<redundant_concurrent::T, Warn> {

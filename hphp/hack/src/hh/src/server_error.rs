@@ -122,9 +122,12 @@ pub fn print_diagnostics(
     } else if diagnostics.is_empty() {
         output_string(oc, "No errors!\n")
     } else {
-        let sl: Vec<String> = diagnostics.iter().map(user_diagnostic::to_string).collect();
-        let sl = crate::rt::ocaml_list::dedup_and_sort(sl, |a, b| a.as_bytes().cmp(b.as_bytes()));
-        for s in sl {
+        let mut sl: Vec<_> = diagnostics.iter().map(|d| (
+            matches!(d.severity, user_diagnostic::Severity::Err), user_diagnostic::to_string(d)
+        )).collect();
+        sl.sort_unstable();
+        sl.dedup();
+        for (_, s) in sl {
             output_string(oc, &s);
             output_string(oc, "\n");
         }
@@ -192,7 +195,7 @@ mod tests {
     }
 
     /// `hh_server --check`: `Diagnostics.to_string` blocks, deduplicated and
-    /// sorted as strings (`line 10` before `line 9`, `ERROR` before `WARN`),
+    /// sorted within each severity (`line 10` before `line 9`), with warnings first,
     /// whatever the error format.
     #[test]
     fn text_is_sorted_as_strings() {
@@ -202,7 +205,7 @@ mod tests {
             )
         };
         let expected =
-            block("ERROR", 10, "ten") + &block("ERROR", 9, "nine") + &block("WARN", 1, "w");
+            block("WARN", 1, "w") + &block("ERROR", 10, "ten") + &block("ERROR", 9, "nine");
         assert_eq!(print(None, false, None, &errors(), None), expected);
         assert_eq!(
             print(

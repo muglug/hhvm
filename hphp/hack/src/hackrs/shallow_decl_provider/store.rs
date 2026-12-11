@@ -156,24 +156,63 @@ impl<R: Reason> ShallowDeclStore<R> {
         Ok(())
     }
 
+    pub fn get_fun_with_hash(
+        &self,
+        name: FunName,
+    ) -> Result<Option<DeclWithHash<Arc<FunDecl<R>>>>> {
+        self.funs.get(name)
+    }
+
     pub fn get_fun(&self, name: FunName) -> Result<Option<Arc<FunDecl<R>>>> {
-        Ok(self.funs.get(name)?.map(DeclWithHash::into_decl))
+        Ok(self.get_fun_with_hash(name)?.map(DeclWithHash::into_decl))
+    }
+
+    pub fn get_const_with_hash(
+        &self,
+        name: ConstName,
+    ) -> Result<Option<DeclWithHash<Arc<ConstDecl<R>>>>> {
+        self.consts.get(name)
     }
 
     pub fn get_const(&self, name: ConstName) -> Result<Option<Arc<ConstDecl<R>>>> {
-        Ok(self.consts.get(name)?.map(DeclWithHash::into_decl))
+        Ok(self.get_const_with_hash(name)?.map(DeclWithHash::into_decl))
+    }
+
+    pub fn get_module_with_hash(
+        &self,
+        name: ModuleName,
+    ) -> Result<Option<DeclWithHash<Arc<ModuleDecl<R>>>>> {
+        self.modules.get(name)
     }
 
     pub fn get_module(&self, name: ModuleName) -> Result<Option<Arc<ModuleDecl<R>>>> {
-        Ok(self.modules.get(name)?.map(DeclWithHash::into_decl))
+        Ok(self
+            .get_module_with_hash(name)?
+            .map(DeclWithHash::into_decl))
+    }
+
+    pub fn get_class_with_hash(
+        &self,
+        name: TypeName,
+    ) -> Result<Option<DeclWithHash<Arc<ShallowClass<R>>>>> {
+        self.classes.get(name)
     }
 
     pub fn get_class(&self, name: TypeName) -> Result<Option<Arc<ShallowClass<R>>>> {
-        Ok(self.classes.get(name)?.map(DeclWithHash::into_decl))
+        Ok(self.get_class_with_hash(name)?.map(DeclWithHash::into_decl))
+    }
+
+    pub fn get_typedef_with_hash(
+        &self,
+        name: TypeName,
+    ) -> Result<Option<DeclWithHash<Arc<TypedefDecl<R>>>>> {
+        self.typedefs.get(name)
     }
 
     pub fn get_typedef(&self, name: TypeName) -> Result<Option<Arc<TypedefDecl<R>>>> {
-        Ok(self.typedefs.get(name)?.map(DeclWithHash::into_decl))
+        Ok(self
+            .get_typedef_with_hash(name)?
+            .map(DeclWithHash::into_decl))
     }
 
     pub fn get_property_type(

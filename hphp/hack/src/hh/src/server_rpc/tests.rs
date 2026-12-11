@@ -217,7 +217,7 @@ fn status_with_all_warnings() {
 fn status_takes_max_errors_after_filtering() {
     set_prefixes();
     let s = status(env_with(sample()), false, Some(2), filter(true));
-    assert_eq!(claims(&s), vec!["/a.php:2 a2w", "/a.php:1 a1"]);
+    assert_eq!(claims(&s), vec!["/a.php:1 a1", "/a.php:5 a5"]);
     assert_eq!(s.diagnostics.error_count + s.diagnostics.warning_count - s.diagnostics.error_list.len() as isize, 2);
     let s = status(env_with(sample()), false, Some(0), filter(false));
     assert_eq!(claims(&s), Vec::<String>::new());

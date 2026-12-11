@@ -1998,7 +1998,7 @@ fn expr_prefixed_string(
                 // `try ... with`: the exceptions of `Typing_regex.type_pattern`
                 // (and `Pcre.Error (Pcre.BadPattern _)`) are the errors of its
                 // `Result`.
-                match crate::typing_regex::type_pattern(e) {
+                match crate::typing_regex::type_pattern(env, e) {
                     Ok(ty) => make_result(
                         env,
                         p.clone(),
@@ -3275,7 +3275,8 @@ fn expr_shape(
         )) => {
             for ke in fdm {
                 let (k, _) = ke;
-                let tk = t_shape_map::TShapeField(t_shape_field::of_ast(
+                let tk = t_shape_map::TShapeField(crate::typing_shape_key::of_ast(
+        env,
                     |p| pos_or_decl::of_raw_pos(p.clone()),
                     k,
                 ));
@@ -3298,7 +3299,8 @@ fn expr_shape(
     }
     let mut fdm_ty: t_shape_map::T<ShapeFieldType> = t_shape_map::T::new();
     for (k, _, ty) in &tfdm {
-        let tk = t_shape_map::TShapeField(t_shape_field::of_ast(
+        let tk = t_shape_map::TShapeField(crate::typing_shape_key::of_ast(
+        env,
             |p| pos_or_decl::of_raw_pos(p.clone()),
             k,
         ));
@@ -3416,7 +3418,8 @@ fn expr_shape_with_splats(
     for (elem, has_splat_to_right) in fdm_with_splat_to_right {
         match elem {
             aast::ShapeExprField::SFField(k, e) => {
-                let tk = t_shape_map::TShapeField(t_shape_field::of_ast(
+                let tk = t_shape_map::TShapeField(crate::typing_shape_key::of_ast(
+        env,
                     |p| pos_or_decl::of_raw_pos(p.clone()),
                     k,
                 ));

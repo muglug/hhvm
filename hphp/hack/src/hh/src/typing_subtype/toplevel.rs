@@ -1240,6 +1240,9 @@ pub fn is_type_disjoint_help(visited: &Visited, env: &Env, ty1: &Ty, ty2: &Ty) -
         {
             false
         }
+        (Ty_::Tclass((_, cname), ex, _), Ty_::Tprim(Tprim::Tarraykey | Tprim::Tint | Tprim::Tfloat | Tprim::Tnum))
+        | (Ty_::Tprim(Tprim::Tarraykey | Tprim::Tint | Tprim::Tfloat | Tprim::Tnum), Ty_::Tclass((_, cname), ex, _))
+            if cname.as_str() == sn::classes::XHP_CHILD && is_nonexact(ex) => false,
         // Same as above case, runtime conflates equality of "A" === A::class
         (Ty_::Tprim(Tprim::Tarraykey), Ty_::TclassPtr(_))
         | (Ty_::TclassPtr(_), Ty_::Tprim(Tprim::Tarraykey)) => false,

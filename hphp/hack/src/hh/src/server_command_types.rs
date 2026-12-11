@@ -531,7 +531,7 @@ pub mod find_my_tests {
             max_class_parent_steps: None,
             parent_max_fanout_files: None,
             non_parent_max_fanout_files: None,
-            filter_member_origins: true,
+            filter_member_origins: false,
             enclosing_class_all_methods: true,
             class_nameof: false,
             class_const_traversal: false,

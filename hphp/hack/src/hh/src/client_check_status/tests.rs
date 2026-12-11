@@ -178,7 +178,7 @@ fn go_errors_with_a_format() {
     assert_eq!(
         out,
         format!(
-            "{}4 errors, 1 warning found (only showing first 2, dropped 3)\n(but this may be stale, probably due to file watcher being unresponsive)\n",
+            "{}4 errors, 1 warning found (showing 2, dropped 3)\n(but this may be stale, probably due to file watcher being unresponsive)\n",
             diagnostics
         )
     );

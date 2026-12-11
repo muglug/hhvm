@@ -1180,9 +1180,9 @@ pub mod subtype_negation {
         if c1 == c2 {
             false
         } else if c1 == C_STRING || c2 == C_STRING {
-            // Strings are disjoint from other classes, except for stringish
-            !((c1 == sn::classes::STRINGISH && is_nonexact(ex1))
-                || (c2 == sn::classes::STRINGISH && is_nonexact(ex2)))
+            // Strings can inhabit Stringish and XHPChild.
+            !((matches!(c1, sn::classes::STRINGISH | sn::classes::XHP_CHILD) && is_nonexact(ex1))
+                || (matches!(c2, sn::classes::STRINGISH | sn::classes::XHP_CHILD) && is_nonexact(ex2)))
         } else {
             // The components of the tuple are evaluated right to left: `c2`
             // is looked up (and its dependency recorded) first.

@@ -601,8 +601,6 @@ pub mod typing {
             4231 => T::WrongExpressionKindAttribute,
             4238 => T::ExtendSealed,
             4240 => T::ComparisonInvalidTypes,
-            4249 => T::ShapesKeyExistsAlwaysTrue,
-            4250 => T::ShapesKeyExistsAlwaysFalse,
             4251 => T::ShapesMethodAccessWithNonExistentField,
             4252 => T::NonClassMember,
             4256 => T::AmbiguousObjectAccess,
@@ -964,8 +962,6 @@ pub mod typing {
             T::WrongExpressionKindAttribute => "WrongExpressionKindAttribute",
             T::ExtendSealed => "ExtendSealed",
             T::ComparisonInvalidTypes => "ComparisonInvalidTypes",
-            T::ShapesKeyExistsAlwaysTrue => "ShapesKeyExistsAlwaysTrue",
-            T::ShapesKeyExistsAlwaysFalse => "ShapesKeyExistsAlwaysFalse",
             T::ShapesMethodAccessWithNonExistentField => "ShapesMethodAccessWithNonExistentField",
             T::NonClassMember => "NonClassMember",
             T::AmbiguousObjectAccess => "AmbiguousObjectAccess",
@@ -1243,6 +1239,8 @@ pub mod warning {
             12043 => T::RedundantRequireThisAs,
             12044 => T::DynamicReturn,
             12045 => T::ReadonlyPropertyOverride,
+            12049 => T::ShapesKeyExistsAlwaysTrue,
+            12050 => T::ShapesKeyExistsAlwaysFalse,
             12048 => T::RedundantConcurrent,
             _ => return None,
         })
@@ -1295,6 +1293,8 @@ pub mod warning {
             T::RedundantRequireThisAs => "RedundantRequireThisAs",
             T::DynamicReturn => "DynamicReturn",
             T::ReadonlyPropertyOverride => "ReadonlyPropertyOverride",
+            T::ShapesKeyExistsAlwaysTrue => "ShapesKeyExistsAlwaysTrue",
+            T::ShapesKeyExistsAlwaysFalse => "ShapesKeyExistsAlwaysFalse",
             T::RedundantConcurrent => "RedundantConcurrent",
         }
         .to_string()

@@ -222,6 +222,7 @@ fn recursive_access_info(this_ty: &Ty) -> Option<RecursiveAccessInfo> {
             this_name: s.clone(),
             scope: RecursiveAccessScope::Everywhere,
         }),
+        Ty_::Tnewtype(n, _, bound) if n == sn::classes::SUPPORT_DYN => recursive_access_info(bound),
         _ => None,
     }
 }
@@ -829,6 +830,11 @@ fn type_of_result(
             lower_bounds,
             upper_bounds,
         }) if !names.is_empty() => {
+            let generic_name = tp_name(&name, &ctx.id);
+            let (recursive_bounds, upper_bounds) = ty_set::partition(
+                |bound| lower_bounds.is_empty() && crate::typing_escape::can_eliminate_recursive_bound(&generic_name, bound),
+                &upper_bounds,
+            );
             let mut namel = names;
             let name_ = namel.remove(0);
             let res_ = Result::Abstract(Abstract {
@@ -845,7 +851,7 @@ fn type_of_result(
                 None,
                 &name,
                 &lower_bounds,
-                &ty_set::singleton(ty),
+                &ty_set::add(ty, &recursive_bounds),
             );
             (ty_err_opt, ty)
         }
@@ -961,6 +967,7 @@ fn expand(
                     Ty_::Tnewtype(format!("{}::{}", name, ctx.id.1), vec![], bound.clone()),
                 ))),
             ),
+            Ty_::Tnewtype(name, _, ty) if name == sn::classes::SUPPORT_DYN => expand(ctx, env, ty.clone()),
             Ty_::Tnewtype(name, _, ty) => {
                 let ctx = {
                     let base = Some(ctx.base.clone().unwrap_or_else(|| root.clone()));

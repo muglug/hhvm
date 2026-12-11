@@ -60,7 +60,6 @@ pub mod hhconfig {
         ABSTRACT_STATIC_PROPS = "abstract_static_props",
         ALLOWED_DECL_FIXME_CODES = "allowed_decl_fixme_codes",
         AUTO_NAMESPACE_MAP = "auto_namespace_map",
-        BAN_MEMOIZE_ERASED_GENERIC_RETURN = "ban_memoize_erased_generic_return",
         BAN_LSB_THIS_IN_GENERIC_CLASSES = "ban_lsb_this_in_generic_classes",
         BAN_THIS_IN_NON_LSB_STATIC_SHAPE_FIELDS = "ban_this_in_non_lsb_static_shape_fields",
         BAN_THIS_IN_NON_LSB_STATIC_FUNCTION_RETURN_TYPES = "ban_this_in_non_lsb_static_function_return_types",
@@ -309,6 +308,7 @@ pub mod hhconf {
         ONLY_FETCH_REMOTE_OLD_DECL_DURING_INIT = "only_fetch_remote_old_decl_during_init",
         REMOTE_OLD_DECL_FETCHING_INCLUDE_NON_CLASS = "remote_old_decl_fetching_include_non_class",
         POPULATE_OLD_DECL_HASHES = "populate_old_decl_hashes",
+        VALIDATE_OLD_DECL_HASHES = "validate_old_decl_hashes",
         DISABLE_RUST_PROVIDER_SHALLOW_DECL_INVALIDATION =
             "disable_rust_provider_shallow_decl_invalidation",
         ENABLE_ANNOTATION_AGNOSTIC_DECL_DIFFING = "enable_annotation_agnostic_decl_diffing",
@@ -449,10 +449,10 @@ mod tests {
                 assert_eq!(*key, name.to_ascii_lowercase());
             }
         }
-        assert_eq!(hhconfig::KEYS.len(), 129);
-        assert_eq!(hhconf::KEYS.len(), 135);
+        assert_eq!(hhconfig::KEYS.len(), 128);
+        assert_eq!(hhconf::KEYS.len(), 136);
         // No key is in both files, so `ALL_KEYS` has them all.
-        assert_eq!(ALL_KEYS.len(), 129 + 135);
+        assert_eq!(ALL_KEYS.len(), 128 + 136);
         assert_eq!(hhconfig::KEYS.first(), Some(&"abstract_static_props"));
         assert_eq!(hhconf::KEYS.last(), Some(&"watchman_synchronous_timeout"));
     }

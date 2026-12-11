@@ -948,7 +948,7 @@ pub fn format_summary(
             };
             let truncated_message = match (max_errors, dropped_count) {
                 (Some(max_errors), Some(dropped_count)) if dropped_count > 0 => format!(
-                    " (only showing first {}, dropped {})",
+                    " (showing {}, dropped {})",
                     max_errors, dropped_count
                 ),
                 (Some(max_errors), None) if error_count + warning_count >= max_errors => {
@@ -3441,7 +3441,7 @@ mod tests {
         );
         assert_eq!(
             summary(Format::PlainHighlighted, 5, 0, Some(3), Some(2)).as_deref(),
-            Some("5 errors found (only showing first 2, dropped 3)\n")
+            Some("5 errors found (showing 2, dropped 3)\n")
         );
         assert_eq!(
             summary(Format::Highlighted, 5, 0, None, Some(5)).as_deref(),

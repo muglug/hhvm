@@ -114,31 +114,22 @@ fn shapes_key_exists(env: &Env, shape: &Ty, field_name: &TshapeFieldName) -> (Ke
 }
 
 fn trivial_shapes_key_exists_check(pos1: &Pos, env: &Env, shape: &Ty, field_name: &PosByteString) {
-    let (status, optional) =
-        shapes_key_exists(env, shape, &t_shape_field::make(TshapeFieldName::TSFlitStr(field_name.clone())));
+    let (status, optional) = shapes_key_exists(
+        env,
+        shape,
+        &crate::typing_shape_key::make(env, TshapeFieldName::TSFlitStr(field_name.clone())),
+    );
     // Shapes::keyExists only supports non optional shapes, so an error
     // would already have been raised.
     if !optional {
-        match status {
-            KeyStatus::DoesExist(decl_pos) => typing_error_utils::add_typing_error(
-                &typing_error::shape(primary::shape::T::ShapesKeyExistsAlwaysTrue {
-                    pos: pos1.clone(),
-                    field_name: field_name.1.to_string(),
-                    decl_pos,
-                }),
-                env,
-            ),
-            KeyStatus::DoesNotExist(decl_pos, reason) => typing_error_utils::add_typing_error(
-                &typing_error::shape(primary::shape::T::ShapesKeyExistsAlwaysFalse {
-                    pos: pos1.clone(),
-                    field_name: field_name.1.to_string(),
-                    decl_pos,
-                    reason,
-                }),
-                env,
-            ),
-            KeyStatus::Unknown => {}
-        }
+        use crate::typing_warning::{Kind, shapes_key_exists};
+        let (decl_pos, kind) = match status {
+            KeyStatus::DoesExist(p) => (p, shapes_key_exists::Kind::AlwaysTrue),
+            KeyStatus::DoesNotExist(p, reason) => (p, shapes_key_exists::Kind::AlwaysFalse(reason)),
+            KeyStatus::Unknown => return,
+        };
+        tast_env::add_warning(env, (pos1.clone(), Kind::SHAPES_KEY_EXISTS,
+            shapes_key_exists::T { kind, field_name: field_name.1.to_string(), decl_pos }));
     }
 }
 
@@ -149,8 +140,11 @@ fn shapes_method_access_with_non_existent_field(
     shape: &Ty,
     field_name: &PosByteString,
 ) {
-    let (status, optional_shape) =
-        shapes_key_exists(env, shape, &t_shape_field::make(TshapeFieldName::TSFlitStr(field_name.clone())));
+    let (status, optional_shape) = shapes_key_exists(
+        env,
+        shape,
+        &crate::typing_shape_key::make(env, TshapeFieldName::TSFlitStr(field_name.clone())),
+    );
     match (status, optional_shape) {
         (KeyStatus::DoesExist(_), false) => {
             lint::shape_idx_access_required_field(pos1.clone(), &field_name.1.to_string())
@@ -175,8 +169,11 @@ fn shape_access_with_non_existent_field(
     shape: &Ty,
     field_name: &PosByteString,
 ) {
-    let (status, optional) =
-        shapes_key_exists(env, shape, &t_shape_field::make(TshapeFieldName::TSFlitStr(field_name.clone())));
+    let (status, optional) = shapes_key_exists(
+        env,
+        shape,
+        &crate::typing_shape_key::make(env, TshapeFieldName::TSFlitStr(field_name.clone())),
+    );
     match (status, optional) {
         (KeyStatus::DoesNotExist(decl_pos, reason), _) => typing_error_utils::add_typing_error(
             &typing_error::shape(primary::shape::T::ShapesAccessWithNonExistentField {

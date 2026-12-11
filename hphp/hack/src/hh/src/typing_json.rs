@@ -1055,7 +1055,7 @@ pub fn to_locl_ty(keytrace: Option<Keytrace>, ctx: &Arc<Ctx>, json: &J) -> Deser
                     };
                     let (name, name_keytrace) = get_val("name", (field_json, keytrace))?;
                     let declared = field_name_of_json(&name, &name_keytrace)?;
-                    let shape_field_name = crate::typing_defs::t_shape_field::make(declared);
+                    let shape_field_name = crate::typing_shape_key::make_with_ctx(ctx, declared);
                     // Optional field may be absent for shape-like arrays.
                     let optional = match get_val("optional", (field_json, keytrace)) {
                         Ok(_) => get_bool("optional", (field_json, keytrace))

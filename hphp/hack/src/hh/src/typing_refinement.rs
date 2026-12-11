@@ -1754,7 +1754,7 @@ fn split_shape_fields(
     predicate: &TypePredicate,
 ) -> ty_partition::T {
     fn has_class_const_field<V>(map: &TShapeMap<V>) -> bool {
-        map.iter().any(|(TShapeField(field), _val)| match field {
+        map.keys().any(|field| match field.declaration() {
             TshapeFieldName::TSFclassConst(..) => true,
             TshapeFieldName::TSFregexGroup(_) | TshapeFieldName::TSFlitStr(_) => false,
         })

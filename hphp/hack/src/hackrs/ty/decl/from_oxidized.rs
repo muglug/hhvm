@@ -620,6 +620,19 @@ impl<R: Reason> From<(String, o::shallow_decl_defs::Decl)> for shallow::NamedDec
     }
 }
 
+impl<R: Reason> From<(String, o::shallow_decl_defs::Decl, hh24_types::DeclHash)>
+    for shallow::NamedDeclWithHash<R>
+{
+    fn from(
+        (name, decl, hash): (String, o::shallow_decl_defs::Decl, hh24_types::DeclHash),
+    ) -> Self {
+        Self {
+            decl: (name, decl).into(),
+            hash,
+        }
+    }
+}
+
 impl From<o::decl_defs::Element> for folded::FoldedElement {
     fn from(x: o::decl_defs::Element) -> Self {
         Self {

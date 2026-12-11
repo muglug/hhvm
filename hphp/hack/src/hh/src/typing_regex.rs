@@ -33,7 +33,6 @@ use crate::typing_defs_core::Ty;
 use crate::typing_defs_core::Ty_;
 use crate::typing_defs_core::mk;
 use crate::typing_defs_core::t_shape_map;
-use crate::typing_defs_core::t_shape_field;
 use crate::typing_defs_core::t_shape_map::TShapeField;
 use crate::typing_make_type as make_type;
 use crate::typing_reason as reason;
@@ -60,6 +59,7 @@ fn internal_error(s: &str) -> ! {
 
 /// bottom is non-inclusive
 fn int_keys(
+    env: &crate::typing_env_types::Env,
     p: &Pos,
     top: isize,
     bottom: isize,
@@ -71,7 +71,7 @@ fn int_keys(
     while top > bottom {
         acc_i.insert(
             0,
-            t_shape_field::make(TshapeFieldName::TSFregexGroup(PosString(
+            crate::typing_shape_key::make(env, TshapeFieldName::TSFregexGroup(PosString(
                 pos_or_decl::of_raw_pos(p.clone()),
                 top.to_string(),
             ))),
@@ -83,6 +83,7 @@ fn int_keys(
 
 /// Assumes that names_numbers is sorted in DECREASING order of numbers
 fn keys_aux(
+    env: &crate::typing_env_types::Env,
     p: &Pos,
     top: isize,
     names_numbers: &[(String, isize)],
@@ -90,25 +91,30 @@ fn keys_aux(
 ) -> Vec<TshapeFieldName> {
     match names_numbers {
         [] => {
-            let mut res = int_keys(p, top, 0, vec![]);
+            let mut res = int_keys(env, p, top, 0, vec![]);
             res.extend(acc);
             res
         }
         [(name, number), t @ ..] => {
-            let mut new_acc = vec![t_shape_field::make(TshapeFieldName::TSFlitStr(PosByteString(
+            let mut new_acc = vec![crate::typing_shape_key::make(env, TshapeFieldName::TSFlitStr(PosByteString(
                 pos_or_decl::of_raw_pos(p.clone()),
                 BString::from(name.as_str()),
             )))];
-            new_acc.extend(int_keys(p, top, *number, vec![]));
+            new_acc.extend(int_keys(env, p, top, *number, vec![]));
             new_acc.extend(acc);
-            keys_aux(p, number - 1, t, new_acc)
+            keys_aux(env, p, number - 1, t, new_acc)
         }
     }
 }
 
 /// Any shape keys for our match type except 0. For re"Hel(\D)(?'o'\D)", this is
 /// [ TSFregex_group (p, "1"); TSFlit_str (p, 'o') ].
-fn keys(p: &Pos, s: &[u8], flags: &[Cflag]) -> Result<Vec<TshapeFieldName>, Error> {
+fn keys(
+    env: &crate::typing_env_types::Env,
+    p: &Pos,
+    s: &[u8],
+    flags: &[Cflag],
+) -> Result<Vec<TshapeFieldName>, Error> {
     // Compile `re`-prefixed string for use in Pcre functions
     let pattern = match pcre::regexp(None, Some(flags), s) {
         Ok(pattern) => pattern,
@@ -139,16 +145,21 @@ fn keys(p: &Pos, s: &[u8], flags: &[Cflag]) -> Result<Vec<TshapeFieldName>, Erro
     let mut names_numbers_sorted: Vec<(String, isize)> = names.into_iter().zip(numbers).collect();
     // `List.sort` (stable), in decreasing order of numbers
     names_numbers_sorted.sort_by(|nn1, nn2| nn2.1.cmp(&nn1.1));
-    Ok(keys_aux(p, count, &names_numbers_sorted, vec![]))
+    Ok(keys_aux(env, p, count, &names_numbers_sorted, vec![]))
 }
 
-fn type_match(p: &Pos, s: &[u8], flags: &[Cflag]) -> Result<Ty, Error> {
+fn type_match(
+    env: &crate::typing_env_types::Env,
+    p: &Pos,
+    s: &[u8],
+    flags: &[Cflag],
+) -> Result<Ty, Error> {
     let r = reason::regex(p.clone());
     let sft = ShapeFieldType {
         optional: false,
         ty: make_type::string(r.clone()),
     };
-    let keys = keys(p, s, flags)?;
+    let keys = keys(env, p, s, flags)?;
     let mut shape_map: t_shape_map::T<ShapeFieldType> = t_shape_map::T::new();
     for key in keys {
         // `TShapeMap.add` (the keys are distinct)
@@ -156,7 +167,7 @@ fn type_match(p: &Pos, s: &[u8], flags: &[Cflag]) -> Result<Ty, Error> {
     }
     // Any Regex\Match will contain the entire matched substring at key 0
     shape_map.insert(
-        TShapeField(t_shape_field::make(TshapeFieldName::TSFregexGroup(PosString(
+        TShapeField(crate::typing_shape_key::make(env, TshapeFieldName::TSFregexGroup(PosString(
             pos_or_decl::of_raw_pos(p.clone()),
             "0".to_string(),
         )))),
@@ -265,12 +276,12 @@ fn check_and_strip_delimiters(s: &[u8]) -> Result<(Vec<u8>, Vec<Cflag>), Error> 
     }
 }
 
-pub fn type_pattern(e: &nast::Expr) -> Result<Ty, Error> {
+pub fn type_pattern(env: &crate::typing_env_types::Env, e: &nast::Expr) -> Result<Ty, Error> {
     let aast::Expr(_, p, e_) = e;
     match e_ {
         aast::Expr_::String(s) => {
             let (s, flags) = check_and_strip_delimiters(s)?;
-            let match_type = type_match(p, &s, &flags)?;
+            let match_type = type_match(env, p, &s, &flags)?;
             let r = reason::regex(p.clone());
             Ok(mk((
                 r.clone(),
@@ -319,14 +330,22 @@ mod tests {
     #[test]
     fn keys_of_groups() {
         let p = Pos::NONE;
-        let ks = keys(&p, b"Hel(\\D)(?'o'\\D)", &[]).unwrap();
+        let ctx = crate::ctx::Ctx::new(std::path::Path::new("/"), Default::default()).unwrap();
+        let env = crate::typing_env_types::empty(
+            None,
+            None,
+            std::sync::Arc::new(ctx),
+            std::sync::Arc::new(crate::relative_path::DEFAULT),
+            None,
+        );
+        let ks = keys(&env, &p, b"Hel(\\D)(?'o'\\D)", &[]).unwrap();
         let names: Vec<String> = ks
             .iter()
             .map(|k| crate::typing_defs_core::t_shape_field::name(k).to_string())
             .collect();
         assert_eq!(names, vec!["1".to_string(), "o".to_string()]);
         assert_eq!(
-            keys(&p, b"He(?'42'\\D)lo", &[]),
+            keys(&env, &p, b"He(?'42'\\D)lo", &[]),
             Err(Error::BadPattern(
                 "group name must start with a non-digit".to_string(),
                 5

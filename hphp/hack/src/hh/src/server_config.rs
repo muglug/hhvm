@@ -598,8 +598,6 @@ pub fn load_config(
     // the arguments, from the last to the first in the order of the
     // parameters of `Global_options.set` (`?po ?tco_saved_state
     // ?po_disallow_toplevel_requires ... ?tco_tests_bypass_visibility_static_properties`).
-    let tco_ban_memoize_erased_generic_return =
-        bool_opt(hhconfig::BAN_MEMOIZE_ERASED_GENERIC_RETURN, config);
     let tco_missing_targs_as_fresh_generics =
         bool_opt(hhconfig::MISSING_TARGS_AS_FRESH_GENERICS, config);
     let tco_tests_bypass_visibility_static_properties =
@@ -943,10 +941,6 @@ pub fn load_config(
         tco_missing_targs_as_fresh_generics,
     );
     setting(
-        &mut opts.tco_ban_memoize_erased_generic_return,
-        tco_ban_memoize_erased_generic_return,
-    );
-    setting(
         &mut opts.tco_ban_lsb_this_in_generic_classes,
         bool_opt(hhconfig::BAN_LSB_THIS_IN_GENERIC_CLASSES, config),
     );
@@ -1093,6 +1087,7 @@ pub fn load_with_dynamic_overrides(
             opts.tco_enable_annotation_agnostic_decl_diffing =
                 local_config.enable_annotation_agnostic_decl_diffing;
             opts.tco_populate_old_decl_hashes = local_config.populate_old_decl_hashes;
+            opts.tco_validate_old_decl_hashes = local_config.validate_old_decl_hashes;
             opts.tco_populate_member_heaps = local_config.populate_member_heaps;
             opts.tco_skip_hierarchy_checks = local_config.skip_hierarchy_checks;
             opts.tco_skip_tast_checks = local_config.skip_tast_checks;
@@ -1201,7 +1196,7 @@ pub fn load_with_dynamic_overrides(
 /// `ParserOptions.t` and `Glean_options.t` which can
 /// then be retrieved using the `typechecker_options`,  `parser_options`,
 /// `glean_options` helpers.
-#[cfg(feature = "port")] // `Package_config` and `Custom_error_config_loader` are `port` modules.
+#[cfg(feature = "port")]// `Package_config` and `Custom_error_config_loader` are `port` modules.
 pub fn load(
     silent: bool,
     from: &str,
@@ -1341,7 +1336,7 @@ pub fn warnings_generated_files(config: &T) -> Vec<String> {
 
 /// `Ai_options` (`--ai`) is Meta-only: in OSS, `Ai_options.modify_shared_mem`
 /// returns the config it is given.
-#[cfg(feature = "server")] // `Ai_options` is a `server` module.
+#[cfg(feature = "server")]// `Ai_options` is a `server` module.
 pub fn update_config_with_ai_options(
     config: T,
     local_config: crate::server_local_config::T,
