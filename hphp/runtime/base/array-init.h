@@ -340,9 +340,9 @@ struct KeysetInit : ArrayInitBase<VanillaKeyset, KindOfKeyset> {
     return *this;
   }
   KeysetInit& add(TypedValue tv) {
-    tvIncRefGen(tv);
-    performOp([&]{ return VanillaKeyset::AppendMove(m_arr, tvToInit(tv)); });
-    return *this;
+    auto const key = tvToKey(tvClassToString(tvToInit(tv)), m_arr);
+    if (isIntType(key.m_type)) return add(key.m_data.num);
+    return add(key.m_data.pstr);
   }
   KeysetInit& add(const Variant& v) {
     return add(*v.asTypedValue());
