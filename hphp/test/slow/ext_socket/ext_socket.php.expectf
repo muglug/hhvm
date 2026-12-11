@@ -37,6 +37,8 @@ bool(true)
 bool(true)
 bool(true)
 NULL
+bool(false)
+bool(true)
 bool(true)
 int(0)
 resource(%d) of type (stream)

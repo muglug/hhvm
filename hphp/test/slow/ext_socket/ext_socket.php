@@ -67,9 +67,10 @@ function main_ext_socket() :mixed{
 $s = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
 var_dump($s);
 
-$s2 = false;
-var_dump(create_listen_random_port(inout $s2) != 0);
-var_dump($s2);
+$listener = false;
+$listening_port = create_listen_random_port(inout $listener);
+var_dump($listening_port != 0);
+var_dump($listener);
 
 $fds = null;
 var_dump(socket_create_pair(AF_UNIX, SOCK_STREAM, 0, inout $fds));
@@ -127,12 +128,13 @@ var_dump(socket_listen($s));
 var_dump(socket_close($s));
 
 $s = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
-socket_bind($s, "127.0.0.1", 25);
-if (socket_last_error($s) == 13) {
-  var_dump(socket_strerror(13) == "Permission denied");
-  socket_clear_error($s);
-}
+var_dump(socket_bind($s, "127.0.0.1", $listening_port));
+$error = socket_last_error($s);
+var_dump($error === SOCKET_EADDRINUSE);
+var_dump(socket_strerror($error) === "Address already in use");
+socket_clear_error($s);
 var_dump(socket_last_error($s));
+socket_close($listener);
 
 $fsock = false;
 $port = pfsockopen_random_port(inout $fsock, "udp://[0:0:0:0:0:0:0:1]");
