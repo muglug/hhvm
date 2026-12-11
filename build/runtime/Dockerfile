@@ -16,6 +16,8 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN build/oss_build.sh 2>&1 | awk '/^>>>/ || NR % 500 == 0 {print substr($0, 1, 500); fflush()} {tail[NR % 40] = $0} END {for (i = NR > 40 ? NR - 39 : 1; i <= NR; i++) print tail[i % 40]}'
 RUN LIBRARY_PATH="$HOME/hhvm-oss/installed/pcre/lib" CARGO_BUILD_JOBS="$HHVM_OSS_JOBS" \
     cmake --build "$HOME/hhvm-oss/hhvm" --target hh
+RUN HHVM_BIN="$HOME/hhvm-oss/hhvm/hphp/hhvm/hhvm" \
+    hphp/test/run quick slow --threads "$HHVM_OSS_JOBS"
 RUN build/runtime/package-files "$HOME/hhvm-oss/hhvm/hphp/hhvm/hhvm" /tmp/runtime && \
     build/runtime/package-files "$HOME/hhvm-oss/hhvm/hphp/hack/bin/hh" /tmp/runtime
 

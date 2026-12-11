@@ -7,6 +7,8 @@ git tag hhvm-runtime-v1 <commit>
 git push origin refs/tags/hhvm-runtime-v1
 ```
 
+The EC2 builder runs the full HHVM `quick` and `slow` suites against the newly built runtime. A failure in either suite stops the build before the image is published.
+
 The workflow summary and the `hhvm-runtime.json` artifact contain the digest-pinned image URI. ECR keeps immutable `git-<full commit SHA>` and numbered release tags. The highest published release number also has the moving tag `latest`. Consumers can resolve `latest` to a digest when they start their own builds. Releasing the same commit again reuses the published image. A consumer with ECR pull access can use the digest in both its compiler and runtime stages.
 
 ```Dockerfile
