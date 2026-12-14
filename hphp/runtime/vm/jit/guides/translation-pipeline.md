@@ -74,6 +74,27 @@ is skipped — it only happens during actual compilation.
 
 Key files: `irgen-guards.cpp`, `guard-constraint.h`, `guard-type-profile.cpp`.
 
+## ARM64 binding
+
+`Eval.JitArmInlineSmashableCall` and `Eval.JitArmInlineSmashableJmp`
+independently select inline loads or branches to veneers. Conditional
+jumps use veneers. The encoding stays the same across translation kinds.
+
+In repo-authoritative mode with reusable TC disabled, the JIT can bind
+directly to an in-range translation or prologue. With PGO the destination
+must be known to be live or optimized. A live caller can still reach a
+profiling target that will be replaced later. Conversely, live code
+generated after jumpstart can bind directly to a permanent target.
+Service request stubs and smashable veneers remain indirect.
+
+The JIT updates the target literal first for threads still using the
+indirect path. It then atomically replaces just the branch instruction.
+An inline call changes `BLR` to `BL` and an inline jump changes `BR` to
+`B`. The preceding load stays intact. These live inline replacements go
+beyond Arm's concurrent instruction modification guarantee. Disable both
+inline settings to use veneers, or set `Eval.JitArmSmashLiteralOnly=true`
+to keep all sites patchable in either encoding.
+
 ## RetranslateAll (PGO recompilation)
 
 Driven by `retranslateAll()` in `mcgen-translate.cpp`. Steps:
@@ -87,6 +108,15 @@ Driven by `retranslateAll()` in `mcgen-translate.cpp`. Steps:
 Optimized translations go into thread-local buffers first, then
 `relocatePublishSortedOptFuncs()` relocates them into the global TC
 to control code layout.
+
+On ARM64, full RetranslateAll can finalize calls and jumps between new
+translations after invalidating profiling code and before publication.
+In repo-authoritative mode with an append-only TC, the first translation
+for an empty SrcRec becomes its permanent entry. The JIT redirects the
+new branches to that entry and removes successfully optimized branches
+from the SrcRec's incoming list. Only this unpublished batch is eligible
+for rewrites that change multiple instructions.
+`Eval.JitArmSmashLiteralOnly=true` disables this optimization.
 
 Key files: `mcgen-translate.cpp`, `tc-region.cpp`, `prof-data-serialize.cpp`.
 

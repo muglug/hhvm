@@ -24,12 +24,14 @@
 #include "hphp/runtime/vm/jit/containers.h"
 #include "hphp/runtime/vm/jit/prof-data.h"
 #include "hphp/runtime/vm/jit/relocation.h"
+#include "hphp/runtime/vm/jit/service-requests.h"
 #include "hphp/runtime/vm/jit/smashable-instr.h"
 #include "hphp/runtime/vm/jit/smashable-instr-arm.h"
 #include "hphp/runtime/vm/jit/tc.h"
 #include "hphp/runtime/vm/jit/tc-internal.h"
 #include "hphp/runtime/vm/jit/vasm-util-arm.h"
 #include "hphp/util/arch.h"
+#include "hphp/util/configs/eval.h"
 #include "hphp/util/configs/jit.h"
 #include "hphp/util/configs/repo.h"
 #include "hphp/util/data-block.h"
@@ -45,6 +47,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 namespace HPHP::jit {
@@ -70,6 +73,35 @@ void patchAdrpLiteralLoadTarget(Instruction* adrp,
                                 TCA target) {
   patchAdrpLiteralLoadTarget(adrp, ldr, adrp, target);
 }
+
+// Set the whole binding policy explicitly, including in builds where PGO
+// defaults to off. Restore it before another test emits or decodes a site.
+struct SmashMode {
+  explicit SmashMode(bool pgo) {
+    Cfg::Repo::Authoritative = true;
+    Cfg::Jit::PGO = pgo;
+    Cfg::Eval::EnableReusableTC = false;
+    Cfg::Jit::ArmSmashLiteralOnly = false;
+    Cfg::Jit::ArmInlineSmashableCall = true;
+    Cfg::Jit::ArmInlineSmashableJmp = true;
+  }
+  ~SmashMode() {
+    Cfg::Repo::Authoritative = oldRepo;
+    Cfg::Jit::PGO = oldPGO;
+    Cfg::Eval::EnableReusableTC = oldReuse;
+    Cfg::Jit::ArmSmashLiteralOnly = oldLiteralOnly;
+    Cfg::Jit::ArmInlineSmashableCall = oldInlineCall;
+    Cfg::Jit::ArmInlineSmashableJmp = oldInlineJmp;
+  }
+
+ private:
+  bool const oldRepo = Cfg::Repo::Authoritative;
+  bool const oldPGO = Cfg::Jit::PGO;
+  bool const oldReuse = Cfg::Eval::EnableReusableTC;
+  bool const oldLiteralOnly = Cfg::Jit::ArmSmashLiteralOnly;
+  bool const oldInlineCall = Cfg::Jit::ArmInlineSmashableCall;
+  bool const oldInlineJmp = Cfg::Jit::ArmInlineSmashableJmp;
+};
 
 struct Veneer {
   TCA branch;
@@ -2130,14 +2162,11 @@ TEST(Relocation, SmashableMovqCanBeReadAndSmashed) {
 }
 
 TEST(Relocation, SmashableTargetsOptimizeInRepoAuthoritativeMode) {
-  if (!arch::any<arch::ARM>()) {
-    SUCCEED();
-    return;
-  }
+  if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
+  Cfg::Jit::ArmInlineSmashableCall = false;
+  Cfg::Jit::ArmInlineSmashableJmp = false;
 
   // Needs a block below 4GB: the targets below come from main.frontier() and
   // are written through makeTarget32().  initBlocks() makes no such promise,
@@ -2178,16 +2207,29 @@ TEST(Relocation, SmashableTargetsOptimizeInRepoAuthoritativeMode) {
   auto const jccTarget = main.frontier();
   a.brk(0);
 
-  // Form-specific: these are hand-built veneers, and possiblySmashableJmp()
-  // dispatches on the configured form, so with inline jmps enabled it would
-  // hand a veneer site to the inline parser.
-  ASSERT_EQ(smashableCallTargetVeneer(call.branch), oldTarget);
-  ASSERT_TRUE(possiblySmashableJmpVeneer(jmp.branch));
+  ASSERT_EQ(smashableCallTarget(call.branch), oldTarget);
+  ASSERT_TRUE(possiblySmashableJmp(jmp.branch));
   ASSERT_TRUE(possiblySmashableJcc(jcc.branch));
 
-  smashCallVeneer(call.branch, callTarget);
-  smashJmpVeneer(jmp.branch, jmpTarget);
+  // First bind to in-range code, then redirect all three sites again.
+  smashCall(call.branch, jmpTarget);
+  smashJmp(jmp.branch, jccTarget);
+  smashJcc(jcc.branch, callTarget);
+  ASSERT_EQ(smashableCallTarget(call.branch), jmpTarget);
+  ASSERT_EQ(smashableJmpTarget(jmp.branch), jccTarget);
+  ASSERT_EQ(smashableJccTarget(jcc.branch), callTarget);
+
+  smashCall(call.branch, callTarget);
+  smashJmp(jmp.branch, jmpTarget);
   smashJcc(jcc.branch, jccTarget);
+  EXPECT_EQ(smashableCallTarget(call.branch), callTarget);
+  EXPECT_EQ(smashableJmpTarget(jmp.branch), jmpTarget);
+  EXPECT_EQ(smashableJccTarget(jcc.branch), jccTarget);
+  EXPECT_EQ(smashableJccCond(jcc.branch), CC_L);
+
+  ASSERT_TRUE(optimizeSmashedCall(call.branch));
+  ASSERT_TRUE(optimizeSmashedJmp(jmp.branch));
+  ASSERT_TRUE(optimizeSmashedJcc(jcc.branch));
 
   EXPECT_EQ(*reinterpret_cast<uint32_t*>(call.literal), makeTarget32(callTarget));
   EXPECT_EQ(*reinterpret_cast<uint32_t*>(jmp.literal), makeTarget32(jmpTarget));
@@ -2214,14 +2256,11 @@ TEST(Relocation, SmashableTargetsOptimizeInRepoAuthoritativeMode) {
 }
 
 TEST(Relocation, SmashableTargetsStayIndirectWhenTargetIsVeneer) {
-  if (!arch::any<arch::ARM>()) {
-    SUCCEED();
-    return;
-  }
+  if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{false /* pgo */};
+  Cfg::Jit::ArmInlineSmashableCall = false;
+  Cfg::Jit::ArmInlineSmashableJmp = false;
 
   // Needs a block below 4GB: the veneer address below is written through
   // makeTarget32().  initBlocks() makes no such promise, and the >>32 bail
@@ -2260,33 +2299,157 @@ TEST(Relocation, SmashableTargetsStayIndirectWhenTargetIsVeneer) {
     [&] (vixl::Label& label) { a.b(&label, lt); }
   );
 
-  // Form-specific, like the sibling test above: these are hand-built veneers,
-  // and the generic entry points dispatch on the configured form, so with the
-  // inline forms enabled they would hand a veneer site to the inline
-  // parser.  Jcc has only the one form.
-  smashCallVeneer(call.branch, target.veneer);
-  smashJmpVeneer(jmp.branch, target.veneer);
+  smashCall(call.branch, target.veneer);
+  smashJmp(jmp.branch, target.veneer);
   smashJcc(jcc.branch, target.veneer);
+  EXPECT_FALSE(optimizeSmashedCall(call.branch));
+  EXPECT_FALSE(optimizeSmashedJmp(jmp.branch));
+  EXPECT_FALSE(optimizeSmashedJcc(jcc.branch));
 
   EXPECT_EQ(smashableCallTargetVeneer(call.branch), target.veneer);
   EXPECT_EQ(smashableJmpTargetVeneer(jmp.branch), target.veneer);
   EXPECT_EQ(smashableJccTarget(jcc.branch), target.veneer);
 }
 
-TEST(Relocation, OptimizeSmashedJccRewritesFarVeneer) {
-  if (!arch::any<arch::ARM>()) {
-    SUCCEED();
-    return;
+TEST(SmashableArm, NonPgoWaitsForTranslationBeforeCollapsing) {
+  SmashMode mode{false /* pgo */};
+  Cfg::Jit::ArmInlineSmashableJmp = false;
+  auto const func = Func::lookup(makeStaticString("strlen"));
+  ASSERT_NE(func, nullptr);
+  auto const stub = svcreq::getOrEmitStub(
+    svcreq::StubType::Translate, SrcKey{func, 0, ResumeMode::None},
+    SBInvOffset{0});
+  ASSERT_NE(stub, nullptr);
+
+  auto const codeLock = tc::lockCode();
+  auto view = tc::code().view(TransKind::Live);
+  // Stay close enough to the stub that a direct branch could reach it.
+  auto& cb = view.cold();
+  auto const entry = cb.frontier();
+  SCOPE_EXIT { cb.setFrontier(entry); };
+  MacroAssembler a{cb};
+  a.Ret();
+  auto const edge = emitDirectVeneer(
+    a, cb, entry, [&](vixl::Label& l) { a.b(&l); });
+  cb.sync();
+  ASSERT_TRUE(is_int28(stub - edge.branch));
+  auto const metaLock = tc::lockMetadata();
+  SrcRec sr;
+  {
+    auto lock = sr.writelock();
+    sr.chainFrom(IncomingBranch::jmpFrom(edge.branch), stub);
+  }
+  ASSERT_EQ(jit::smashableJmpTarget(edge.branch), stub);
+
+  TransLoc loc;
+  loc.setMainStart(entry);
+  loc.setMainSize(kInstructionSize);
+  GrowableVector<IncomingBranch> tails;
+  sr.newTranslation(loc, TransKind::Live, tails);
+  EXPECT_EQ(jit::smashableJmpTarget(edge.branch), nullptr);
+  EXPECT_EQ(Instruction::Cast(edge.branch)->GetImmPCOffsetTarget(),
+            Instruction::Cast(entry));
+  auto lock = sr.readlock();
+  EXPECT_TRUE(sr.incomingBranches().empty());
+}
+
+TEST(SmashableArm, PermanentChainsCannotReturnToProfiling) {
+  SmashMode mode{true /* pgo */};
+  auto const codeLock = tc::lockCode();
+  auto view = tc::code().view(TransKind::Optimize);
+  auto& main = view.main();
+  auto const start = main.frontier();
+  SCOPE_EXIT { main.setFrontier(start); };
+  MacroAssembler a{main};
+  auto const translation = [&] {
+    TransLoc loc;
+    loc.setMainStart(main.frontier());
+    a.Ret();
+    loc.setMainSize(kInstructionSize);
+    return loc;
+  };
+  auto const profile = translation();
+  auto const optimized = translation();
+  auto const live = translation();
+  auto const interp = translation();
+  auto const metaLock = tc::lockMetadata();
+  GrowableVector<IncomingBranch> tails;
+  SrcRec sr;
+  sr.newTranslation(profile, TransKind::Profile, tails);
+  if (debug) {
+    EXPECT_DEATH(sr.newTranslation(live, TransKind::Live, tails),
+                 "Cannot append TransLive");
+  }
+  // Several profiling translations can cause repeated invalidation of
+  // the same key. Only the first one has a chain to remove.
+  sr.replaceOldTranslations(start);
+  sr.replaceOldTranslations(start);
+  sr.newTranslation(optimized, TransKind::Optimize, tails);
+  sr.newTranslation(live, TransKind::Live, tails);
+  if (debug) {
+    EXPECT_DEATH(sr.newTranslation(profile, TransKind::Profile, tails),
+                 "Cannot append TransProfile");
+    EXPECT_DEATH(sr.replaceOldTranslations(start),
+                 "Cannot invalidate a permanent TransOptimize");
+  }
+  sr.newTranslation(interp, TransKind::Interp, tails);
+  EXPECT_EQ(sr.getTopTranslation(), optimized.entry());
+  EXPECT_EQ(sr.numTrans(), 3);
+}
+
+TEST(SmashableArm, FinalizationKeepsRejectedAndLiveEdges) {
+  SmashMode mode{true /* pgo */};
+  auto const codeLock = tc::lockCode();
+  auto view = tc::code().view(TransKind::Optimize);
+  auto& main = view.main();
+  auto const start = main.frontier();
+  SCOPE_EXIT { main.setFrontier(start); };
+  MacroAssembler a{main};
+  a.Ret();
+  auto const edge = emitFarVeneer(
+    a, main, start, [&](vixl::Label& label) { a.b(&label, lt); }
+  );
+  auto const dest = emitDirectVeneer(
+    a, main, start, [&](vixl::Label& label) { a.b(&label); }
+  );
+  main.sync();
+
+  auto const metaLock = tc::lockMetadata();
+  SrcRec sr;
+  {
+    auto lock = sr.writelock();
+    sr.chainFrom(IncomingBranch::jccFrom(edge.branch), start);
+  }
+  // A target that looks like a smashable veneer cannot be collapsed.
+  sr.finalizeIncomingBranches(dest.veneer, {edge.branch});
+  EXPECT_EQ(smashableJccTarget(edge.branch), dest.veneer);
+  {
+    auto lock = sr.readlock();
+    EXPECT_EQ(sr.incomingBranches().size(), 1);
   }
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  TransLoc loc;
+  loc.setMainStart(dest.veneer);
+  loc.setMainSize(2 * kInstructionSize);
+  GrowableVector<IncomingBranch> tails;
+  sr.newTranslation(loc, TransKind::Profile, tails);
+  // An existing chain must keep its head even if the next entry is in range.
+  sr.finalizeIncomingBranches(start, {edge.branch});
+  EXPECT_EQ(smashableJccTarget(edge.branch), dest.veneer);
+  sr.replaceOldTranslations(start);
+  EXPECT_EQ(smashableJccTarget(edge.branch), start);
+  sr.removeIncomingBranch(edge.branch);
+}
 
+TEST(Relocation, OptimizeSmashedJccRewritesFarVeneer) {
+  if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
+
+  SmashMode mode{false /* pgo */};
   CodeBlock main;
-  DataBlock data;
-  initBlocks(4 * 1024 * 1024, main, data);
-  SCOPE_EXIT { freeBlocks(); };
+  if (!initLowBlock(4 * 1024 * 1024, main)) {
+    GTEST_SKIP() << "could not map a code block below 4GB";
+  }
+  SCOPE_EXIT { freeLowBlock(); };
 
   MacroAssembler a { main };
 
@@ -2294,12 +2457,6 @@ TEST(Relocation, OptimizeSmashedJccRewritesFarVeneer) {
   auto const branch = main.frontier();
   auto const oldTarget = branch + (2 << 20);
   auto const newTarget = branch + (3 << 20);
-  if (reinterpret_cast<uintptr_t>(newTarget) >> 32) {
-    // Report this rather than SUCCEED()ing: the assertions below never run,
-    // and a silent pass is indistinguishable from coverage.
-    GTEST_SKIP() << "initBlocks() gave a block above 4GB; makeTarget32() "
-                    "cannot encode these targets";
-  }
 
   a.b(&veneerLabel, lt);
   a.bind(&veneerLabel);
@@ -2685,18 +2842,6 @@ TEST(Relocation, AdjustMovzMovk) {
 }
 
 /*
- * The inline call site named by a return address.  Mirrors what the bind-call
- * stub computes: the site is a fixed-length window whose last instruction is
- * the branch, so a caller working back from the end subtracts a constant and
- * lands on the load -- one past the ADRP for a far site.  Spelled out here
- * rather than going through smashableCallFromRet(), which picks the length
- * from the configured form.
- */
-static TCA inlineCallSiteFromRet(TCA ret) {
-  return ret - smashableCallLenInline();
-}
-
-/*
  * An inline smashable call site is the load and the B{L}R it feeds: a fixed 8
  * bytes.  A far literal emits an ADRP in front of that pair, but the ADRP only
  * supplies the page half of the literal's address -- it is a prefix, not part
@@ -2709,6 +2854,7 @@ TEST(SmashableArm, InlineCallSiteIsAFixedLength) {
     return;
   }
 
+  SmashMode mode{true /* pgo */};
   CodeBlock main;
   DataBlock data;
   initBlocks(4096, main, data);
@@ -2735,8 +2881,8 @@ TEST(SmashableArm, InlineCallSiteIsAFixedLength) {
 
   EXPECT_EQ(smashableCallLenInline(), 2 * kInstructionSize);
 
-  EXPECT_EQ(inlineCallSiteFromRet(nearRet), nearStart);
-  EXPECT_EQ(inlineCallSiteFromRet(farRet), farStart + kInstructionSize);
+  EXPECT_EQ(jit::smashableCallFromRet(nearRet), nearStart);
+  EXPECT_EQ(jit::smashableCallFromRet(farRet), farStart + kInstructionSize);
 }
 
 TEST(SmashableArm, InlineJmpSiteIsAFixedLength) {
@@ -2808,6 +2954,209 @@ jit::vector<TCA> resolvePooledLiterals(CodeBlock& cb, CGMeta& meta) {
   meta.literalsToPool.clear();
   cb.sync();
   return literals;
+}
+
+// Resolve the out-of-line loads as Vgen::emitVeneers does.
+void emitTestVeneers(MacroAssembler& a, CodeBlock& main, CGMeta& meta, bool far) {
+  for (auto const& v : meta.veneers) {
+    ASSERT_TRUE(v.smashable);
+    Instruction::Cast(v.source)->SetImmPCOffsetTarget(
+      Instruction::Cast(main.frontier()));
+    emitPooledLiteralLoad(a, main, meta, makeTarget32(v.target), w17,
+                          32, true, far);
+    a.Br(x17);
+  }
+}
+
+void checkCollapseOnBind(bool pgo, bool inlineCall, bool inlineJmp) {
+  if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
+  SmashMode mode{pgo};
+  Cfg::Jit::ArmInlineSmashableCall = inlineCall;
+  Cfg::Jit::ArmInlineSmashableJmp = inlineJmp;
+  SCOPED_TRACE(testing::Message() << "inlineCall=" << inlineCall
+               << ", inlineJmp=" << inlineJmp);
+  auto const func = Func::lookup(makeStaticString("strlen"));
+  ASSERT_NE(func, nullptr);
+
+  CodeBlock main;
+  if (!initLowBlock(4096, main)) {
+    GTEST_SKIP() << "could not map a code block below 4GB";
+  }
+  SCOPE_EXIT { freeLowBlock(); };
+  MacroAssembler a{main};
+  auto const initial = main.frontier();
+  a.Mov(w0, 11);
+  a.Ret();
+  auto const profile = main.frontier();
+  a.Mov(w0, 17);
+  a.Ret();
+  auto const target = main.frontier();
+  a.Mov(w0, 22);
+  a.Ret();
+
+  for (auto const far : {false, true}) {
+    SCOPED_TRACE(testing::Message() << "far=" << far);
+    CGMeta meta;
+    auto const entry = main.frontier();
+    a.Stp(x29, x30, MemOperand(sp, -16, PreIndex));
+    auto const call = jit::emitSmashableCall(main, meta, initial, far);
+    auto const ret = main.frontier();
+    a.Ldp(x29, x30, MemOperand(sp, 16, PostIndex));
+    a.Ret();
+    auto const jmp = jit::emitSmashableJmp(main, meta, initial, far);
+    auto const cond = main.frontier();
+    a.Cmp(w0, 0);
+    auto const jcc = jit::emitSmashableJcc(main, meta, initial, CC_L);
+    a.Mov(w0, 33);
+    a.Ret();
+
+    // Encoding depends only on the two independent flags, even under PGO.
+    auto const inlineLen = (far ? 3 : 2) * kInstructionSize;
+    ASSERT_EQ(ret - call, inlineCall ? inlineLen : kInstructionSize);
+    ASSERT_EQ(cond - jmp, inlineJmp ? inlineLen : kInstructionSize);
+    EXPECT_EQ(jit::smashableCallLen(), inlineCall ? smashableCallLenInline()
+                                                   : smashableCallLenVeneer());
+    EXPECT_EQ(jit::smashableJmpLen(), inlineJmp ? smashableJmpLenInline()
+                                               : smashableJmpLenVeneer());
+    auto const site = call + (inlineCall && far ? kInstructionSize : 0);
+    ASSERT_EQ(jit::smashableCallFromRet(ret), site);
+    ASSERT_EQ(meta.veneers.size(), 1 + !inlineCall + !inlineJmp);
+    emitTestVeneers(a, main, meta, far);
+    auto const literals = resolvePooledLiterals(main, meta);
+    ASSERT_EQ(literals.size(), 3);
+    auto const literal = jit::smashableCallLiteral(call);
+    ASSERT_NE(std::find(literals.begin(), literals.end(), literal),
+              literals.end());
+    auto const callBranch = ret - kInstructionSize;
+    auto const jmpBranch = cond - kInstructionSize;
+    std::vector<uint8_t> const callPrefix(call, callBranch);
+    std::vector<uint8_t> const jmpPrefix(jmp, jmpBranch);
+    auto const runCall = reinterpret_cast<int (*)()>(entry);
+    auto const runJmp = reinterpret_cast<int (*)()>(jmp);
+    auto const runJcc = reinterpret_cast<int (*)(int)>(cond);
+    EXPECT_EQ(runCall(), 11);
+    EXPECT_EQ(runJmp(), 11);
+    EXPECT_EQ(runJcc(-1), 11);
+    EXPECT_EQ(runJcc(0), 33);
+
+    if (pgo) {
+      // A live caller can initially bind to a profiling translation.
+      EXPECT_FALSE(jit::smashCall(call, profile, TransKind::ProfPrologue));
+      EXPECT_FALSE(jit::smashJmp(jmp, profile, TransKind::Profile));
+      EXPECT_FALSE(jit::smashJcc(jcc, profile, TransKind::Profile));
+      EXPECT_EQ(jit::smashableCallTarget(call), profile);
+      EXPECT_EQ(jit::smashableJmpTarget(jmp), profile);
+      EXPECT_EQ(jit::smashableJccTarget(jcc), profile);
+      EXPECT_EQ(runCall(), 17);
+      EXPECT_EQ(runJmp(), 17);
+      EXPECT_EQ(runJcc(-1), 17);
+      EXPECT_TRUE(jit::smashCall(call, target, TransKind::OptPrologue));
+    } else {
+      tc::bindCall(jit::smashableCallFromRet(ret), target, func, 1);
+    }
+    // A thread that already passed the bind checks may patch a second time.
+    for (auto i = 0; i < 2; ++i) {
+      if (i) jit::smashCall(jit::smashableCallFromRet(ret), target);
+      auto const jmpKind = pgo ? TransKind::Live : TransKind::Invalid;
+      auto const jccKind = pgo ? TransKind::Optimize : TransKind::Invalid;
+      EXPECT_EQ(jit::smashJmp(jmp, target, jmpKind), i == 0);
+      EXPECT_EQ(jit::smashJcc(jcc, target, jccKind), i == 0);
+      EXPECT_EQ(jit::smashableCallFromRet(ret), site);
+      EXPECT_EQ(jit::smashableCallLiteral(call), nullptr);
+      EXPECT_EQ(jit::smashableCallTarget(call), nullptr);
+      EXPECT_EQ(jit::smashableJmpTarget(jmp), nullptr);
+      EXPECT_EQ(jit::smashableJccTarget(jcc), nullptr);
+      // Live binding rewrites only the branch. Leave inline loads intact.
+      EXPECT_TRUE(std::equal(callPrefix.begin(), callPrefix.end(), call));
+      EXPECT_TRUE(std::equal(jmpPrefix.begin(), jmpPrefix.end(), jmp));
+      for (auto const branch : {callBranch, jmpBranch, jcc}) {
+        EXPECT_EQ(Instruction::Cast(branch)->GetImmPCOffsetTarget(),
+                  Instruction::Cast(target));
+      }
+      // A thread still executing the indirect path needs the bound target.
+      for (auto const addr : literals) {
+        EXPECT_EQ(readTarget32(addr), makeTarget32(target));
+      }
+      EXPECT_EQ(runCall(), 22);
+      EXPECT_EQ(runJmp(), 22);
+      EXPECT_EQ(runJcc(-1), 22);
+      EXPECT_EQ(runJcc(0), 33);
+    }
+  }
+}
+
+void checkCollapseOnBind(bool pgo) {
+  for (auto const inlineCall : {false, true}) {
+    for (auto const inlineJmp : {false, true}) {
+      checkCollapseOnBind(pgo, inlineCall, inlineJmp);
+    }
+  }
+}
+
+TEST(SmashableArm, NonPgoCollapsesOnBind) {
+  checkCollapseOnBind(false);
+}
+
+TEST(SmashableArm, PgoCollapsesOnlyAfterBindingPermanentTarget) {
+  checkCollapseOnBind(true);
+}
+
+void checkRebindableSitesStayIndirect(bool pgo) {
+  if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
+  CodeBlock main;
+  if (!initLowBlock(4096, main)) {
+    GTEST_SKIP() << "could not map a code block below 4GB";
+  }
+  SCOPE_EXIT { freeLowBlock(); };
+  MacroAssembler a{main};
+  auto const first = main.frontier();
+  a.Ret();
+  auto const second = main.frontier();
+  a.Ret();
+
+  struct Options { bool repo, reuse, literalOnly; };
+  constexpr Options cases[] = {
+    {false, false, false},
+    {true,  true,  false},
+    {true,  false, true},
+  };
+  for (auto const opt : cases) {
+    SmashMode mode{pgo};
+    Cfg::Repo::Authoritative = opt.repo;
+    Cfg::Eval::EnableReusableTC = opt.reuse;
+    Cfg::Jit::ArmSmashLiteralOnly = opt.literalOnly;
+    SCOPED_TRACE(testing::Message() << "repo=" << opt.repo
+                 << ", reuse=" << opt.reuse
+                 << ", literalOnly=" << opt.literalOnly);
+    for (auto const useInline : {false, true}) {
+      SCOPED_TRACE(testing::Message() << "inline=" << useInline);
+      Cfg::Jit::ArmInlineSmashableCall = useInline;
+      Cfg::Jit::ArmInlineSmashableJmp = useInline;
+      CGMeta meta;
+      auto const call = jit::emitSmashableCall(main, meta, first, false);
+      auto const jmp = jit::emitSmashableJmp(main, meta, first, false);
+      auto const jcc = jit::emitSmashableJcc(main, meta, first, CC_L);
+      ASSERT_EQ(meta.veneers.size(), useInline ? 1 : 3);
+      emitTestVeneers(a, main, meta, false);
+      resolvePooledLiterals(main, meta);
+      for (auto const target : {second, first}) {
+        EXPECT_FALSE(jit::smashCall(call, target, TransKind::LivePrologue));
+        EXPECT_FALSE(jit::smashJmp(jmp, target, TransKind::Live));
+        EXPECT_FALSE(jit::smashJcc(jcc, target, TransKind::Optimize));
+        EXPECT_EQ(jit::smashableCallTarget(call), target);
+        EXPECT_EQ(jit::smashableJmpTarget(jmp), target);
+        EXPECT_EQ(jit::smashableJccTarget(jcc), target);
+      }
+    }
+  }
+}
+
+TEST(SmashableArm, NonPgoKeepsRebindableSitesIndirect) {
+  checkRebindableSitesStayIndirect(false);
+}
+
+TEST(SmashableArm, PgoKeepsRebindableSitesIndirect) {
+  checkRebindableSitesStayIndirect(true);
 }
 
 TEST(SmashableArm, NativeCallLiteralForBothFormats) {
@@ -2888,43 +3237,16 @@ TEST(SmashableArm, CallStartMatchesProfilingMetadata) {
 }
 
 
-/*
- * Collapsing a live inline call updates its pooled literal and branch slot.
- * The dead load remains unchanged, and the return address stays at the end.
- */
-enum class SlotKind { Literal, Load, Branch, Other };
-
-SlotKind classifySlot(TCA addr,
-                      const jit::vector<TCA>& literals,
-                      TCA site,
-                      size_t loadInstrs) {
-  if (std::find(literals.begin(), literals.end(), addr) != literals.end()) {
-    return SlotKind::Literal;
-  }
-  auto const off = addr - site;
-  if (off < 0) return SlotKind::Other;
-  auto const idx = static_cast<size_t>(off) / kInstructionSize;
-  if (idx < loadInstrs) return SlotKind::Load;
-  if (idx == loadInstrs) return SlotKind::Branch;
-  return SlotKind::Other;
 }
 
-}
-
-/*
- * A live smash may update the pooled literal and branch slot, but must leave
- * the dead literal load in front of the branch unchanged.
- */
-void checkLiveSmashWritesOnlyLiteralAndBranch(bool inlineCall, bool far) {
+void checkLiveSmashWritesOnlyLiteral(bool inlineCall, bool far) {
   CodeBlock main;
   if (!initLowBlock(4096, main)) {
     GTEST_SKIP() << "could not map a code block below 4GB";
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -2933,12 +3255,10 @@ void checkLiveSmashWritesOnlyLiteralAndBranch(bool inlineCall, bool far) {
   a.Ret();
 
   TCA site;
-  size_t loadInstrs;
   jit::vector<TCA> literals;
   if (inlineCall) {
     site = emitSmashableCallInline(main, meta, oldTarget, far);
     literals = resolvePooledLiterals(main, meta);
-    loadInstrs = far ? 2 : 1;
   } else {
     auto const veneer = far
       ? emitFarVeneer(a, main, oldTarget,
@@ -2947,7 +3267,6 @@ void checkLiveSmashWritesOnlyLiteralAndBranch(bool inlineCall, bool far) {
                          [&] (vixl::Label& l) { a.bl(&l); });
     site = veneer.branch;
     literals.push_back(veneer.literal);
-    loadInstrs = 0;  // the veneer site is the BL itself
   }
 
   auto const newTarget = main.frontier();
@@ -2974,72 +3293,37 @@ void checkLiveSmashWritesOnlyLiteralAndBranch(bool inlineCall, bool far) {
     smashCallVeneer(site, newTarget);
   }
 
-  auto const what = inlineCall ? "inline call" : "veneer call";
-  auto const after = reinterpret_cast<const uint32_t*>(base);
-  auto branchWritten = false;
-  for (size_t i = 0; i < words; ++i) {
-    if (before[i] == after[i]) continue;
-    auto const addr = base + i * kInstructionSize;
-    switch (classifySlot(addr, literals, site, loadInstrs)) {
-      case SlotKind::Literal:
-        break;
-      case SlotKind::Branch: {
-        branchWritten = true;
-        // A branch may only be replaced by a branch that goes to the same
-        // place, so that a PE seeing either one is correct.
-        auto const newInst = Instruction::Cast(addr);
-        EXPECT_EQ(newInst->Mask(UnconditionalBranchMask), BL) << what;
-        EXPECT_EQ(newInst->GetImmPCOffsetTarget(),
-                  Instruction::CastConst(newTarget)) << what;
-        break;
-      }
-      case SlotKind::Load:
-        ADD_FAILURE()
-          << what << ": the live smash modified the dead literal load at +"
-          << i * kInstructionSize;
-        break;
-      case SlotKind::Other:
-        ADD_FAILURE()
-          << what << ": the live smash wrote outside the site, at +"
-          << i * kInstructionSize;
-        break;
-    }
-  }
-  EXPECT_TRUE(branchWritten)
-    << what << ": expected the indirect branch to be collapsed to a direct one";
+  // Only the target word may change, including for an in-range target.
+  ASSERT_EQ(literals.size(), 1);
+  auto const index = (literals[0] - base) / kInstructionSize;
+  ASSERT_LT(index, words);
+  before[index] = makeTarget32(newTarget);
+  EXPECT_EQ(memcmp(before.data(), base, words * kInstructionSize), 0);
 }
 
 TEST(SmashableArm, VeneerCallSmashLeavesLoadNear) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkLiveSmashWritesOnlyLiteralAndBranch(false /* inlineCall */, false);
+  checkLiveSmashWritesOnlyLiteral(false /* inlineCall */, false);
 }
 
 TEST(SmashableArm, VeneerCallSmashLeavesLoadFar) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkLiveSmashWritesOnlyLiteralAndBranch(false /* inlineCall */, true);
+  checkLiveSmashWritesOnlyLiteral(false /* inlineCall */, true);
 }
 
 TEST(SmashableArm, InlineCallSmashLeavesLoadNear) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkLiveSmashWritesOnlyLiteralAndBranch(true /* inlineCall */, false);
+  checkLiveSmashWritesOnlyLiteral(true /* inlineCall */, false);
 }
 
 TEST(SmashableArm, InlineCallSmashLeavesLoadFar) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkLiveSmashWritesOnlyLiteralAndBranch(true /* inlineCall */, true);
+  checkLiveSmashWritesOnlyLiteral(true /* inlineCall */, true);
 }
 
 /*
- * Both ways of collapsing an inline call site must leave the same shape: the
- * direct branch in the slot the B{L}R occupied, i.e. last.  smashCallInline()
- * retains the dead load; the pre-publication optimizeSmashedCall() path
- * rewrites the whole sequence as NOP(s) + BL.
- *
- * That matters beyond tidiness.  RTA's publish path runs smashOptCalls() and
- * then re-chains incoming branches through SrcRec::replaceOldTranslations(), so
- * smashing a site the optimize path already collapsed is the common case after
- * a retranslateAll -- and the return address, which fixups and catch traces are
- * keyed on, has to stay at the end of the site either way.
+ * Final optimization must preserve the return address used by fixups and
+ * catch traces. A redundant patch to the same target must be harmless.
  */
 void checkReSmashingAnOptimizedCallIsANoOp(bool far) {
   // Must be below 4GB: the pooled literal holds a 32-bit target, so
@@ -3050,9 +3334,7 @@ void checkReSmashingAnOptimizedCallIsANoOp(bool far) {
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -3074,10 +3356,10 @@ void checkReSmashingAnOptimizedCallIsANoOp(bool far) {
   EXPECT_EQ(Instruction::Cast(branchAddr)->GetImmPCOffsetTarget(),
             Instruction::CastConst(target))
     << "moving the branch must not change where it goes";
-  EXPECT_EQ(inlineCallSiteFromRet(retAddr), call + (far ? kInstructionSize : 0))
-    << "the return address must still name the site";
+  EXPECT_EQ(jit::smashableCallFromRet(retAddr), branchAddr - kInstructionSize)
+    << "the return address must still identify the original load slot";
 
-  // Re-chaining must leave it exactly as it is.
+  // A redundant patch must leave it exactly as it is.
   auto const words = (main.frontier() - main.base()) / kInstructionSize;
   std::vector<uint32_t> before(words);
   memcpy(before.data(), main.base(), words * kInstructionSize);
@@ -3101,22 +3383,18 @@ TEST(SmashableArm, ReSmashOptimizedCallFarLiteral) {
 /*
  * The far form is what gets emitted in production: vasm-emit.cpp turns on far
  * literals for every local buffer, which is every translation that is
- * relocated before publication.  Exercise a full smash/read round trip on it
- * with the optimization to a direct branch disabled, so the site stays
- * smashable and can be rebound the way a real call site is.
+ * relocated before publication. Both forms must remain patchable in either
+ * repo mode until the explicit optimization step.
  */
-void checkInlineSmashRoundTrip(bool far) {
+void checkInlineSmashRoundTrip(bool far, bool repoAuth) {
   CodeBlock main;
   if (!initLowBlock(4096, main)) {
     GTEST_SKIP() << "could not map a code block below 4GB";
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  // Not repo authoritative: a live site is only rebindable for as long as it
-  // keeps its indirect branch.
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = false;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
+  Cfg::Repo::Authoritative = repoAuth;
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -3145,7 +3423,7 @@ void checkInlineSmashRoundTrip(bool far) {
   EXPECT_TRUE(possiblySmashableJmp(jmp));
   EXPECT_EQ(smashableCallTarget(call), t1);
   EXPECT_EQ(smashableJmpTarget(jmp), t1);
-  EXPECT_EQ(inlineCallSiteFromRet(callRet), loadAddr);
+  EXPECT_EQ(jit::smashableCallFromRet(callRet), loadAddr);
 
   // Rebinding twice must keep working: nothing about the site may depend on it
   // being freshly emitted.
@@ -3153,33 +3431,32 @@ void checkInlineSmashRoundTrip(bool far) {
   smashJmpInline(jmp, t2);
   EXPECT_EQ(smashableCallTarget(call), t2);
   EXPECT_EQ(smashableJmpTarget(jmp), t2);
-  EXPECT_EQ(inlineCallSiteFromRet(callRet), loadAddr);
+  EXPECT_EQ(jit::smashableCallFromRet(callRet), loadAddr);
 
   smashCallInline(call, t3);
   smashJmpInline(jmp, t3);
   EXPECT_EQ(smashableCallTarget(call), t3);
   EXPECT_EQ(smashableJmpTarget(jmp), t3);
-  EXPECT_EQ(inlineCallSiteFromRet(callRet), loadAddr);
+  EXPECT_EQ(jit::smashableCallFromRet(callRet), loadAddr);
+
+  EXPECT_EQ(optimizeSmashedCall(call), repoAuth);
+  EXPECT_EQ(optimizeSmashedJmp(jmp), repoAuth);
 }
 
 TEST(SmashableArm, InlineSmashRoundTripNearLiteral) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkInlineSmashRoundTrip(false /* far */);
+  checkInlineSmashRoundTrip(false /* far */, false /* repoAuth */);
+  checkInlineSmashRoundTrip(false /* far */, true /* repoAuth */);
 }
 
 TEST(SmashableArm, InlineSmashRoundTripFarLiteral) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
-  checkInlineSmashRoundTrip(true /* far */);
+  checkInlineSmashRoundTrip(true /* far */, false /* repoAuth */);
+  checkInlineSmashRoundTrip(true /* far */, true /* repoAuth */);
 }
 
-/*
- * Once a call has been smashed to a direct BL the site no longer looks like
- * the sequence it was emitted as, but the bind-call stub still arrives with
- * only a return address.  inlineCallSiteFromRet() must land on the instruction
- * that actually performs the call in every state a site can be in, or
- * handleBindCall() will smash whatever happens to sit at the address it
- * guesses.
- */
+// The fixed offset from the return address still identifies the load slot
+// after the inline call has been optimized to a direct BL.
 void checkCallFromRetAfterSmash(bool far) {
   CodeBlock main;
   if (!initLowBlock(4096, main)) {
@@ -3187,10 +3464,7 @@ void checkCallFromRetAfterSmash(bool far) {
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
-
+  SmashMode mode{true /* pgo */};
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -3203,54 +3477,37 @@ void checkCallFromRetAfterSmash(bool far) {
   // Padding so probing backwards from the return address stays in the block.
   for (auto i = 0; i < 4; ++i) a.Nop();
 
-  // Emit against a placeholder, not against `target`: a smash to the value the
-  // literal already holds is refused as someone else's claim, and production
-  // never does it -- bindCall() returns early when the site already names the
-  // target.
   auto const call = emitSmashableCallInline(main, meta, placeholder, far);
   auto const callRet = main.frontier();
   resolvePooledLiterals(main, meta);
   main.sync();
 
   auto const loadAddr = call + (far ? kInstructionSize : 0);
-  ASSERT_EQ(inlineCallSiteFromRet(callRet), loadAddr);
+  ASSERT_EQ(jit::smashableCallFromRet(callRet), loadAddr);
 
-  // Phase 1: the indirect branch becomes a direct BL.
   smashCallInline(call, target);
+  EXPECT_EQ(smashableCallTarget(loadAddr), target);
+  EXPECT_EQ(jit::smashableCallStart(loadAddr), call);
+  ASSERT_TRUE(optimizeSmashedCall(call));
   auto const branchAddr = call + (far ? 2 : 1) * kInstructionSize;
   ASSERT_EQ(Instruction::Cast(branchAddr)->Mask(UnconditionalBranchMask), BL);
 
-  // Collapsing rewrites the branch in place, so the sequence keeps its length
-  // and the site keeps its address.
-  auto const recovered = inlineCallSiteFromRet(callRet);
-  EXPECT_EQ(recovered, loadAddr)
-    << "the site a return address names must not move when the branch is "
-       "collapsed";
+  auto const recovered = jit::smashableCallFromRet(callRet);
+  ASSERT_EQ(recovered, loadAddr);
 
-  // Rebinding a site that has already been collapsed to a direct branch must
-  // be a no-op, not a write to a neighbouring instruction.
+  // A redundant bind through either address must leave the code untouched.
   std::vector<uint32_t> before((main.frontier() - main.base()) /
                                kInstructionSize);
   memcpy(before.data(), main.base(), before.size() * kInstructionSize);
-  smashCallInline(recovered, target);
+  jit::smashCall(call, target);
+  jit::smashCall(recovered, target);
   EXPECT_EQ(memcmp(before.data(), main.base(),
                    before.size() * kInstructionSize), 0);
 
-  // The dead literal load remains in place, and the return address still
-  // identifies the same slot after the branch has collapsed.
-  auto const collapsed = inlineCallSiteFromRet(callRet);
-  EXPECT_EQ(collapsed, loadAddr)
-    << "collapsing the branch must not move the site a return address names";
-  EXPECT_EQ(Instruction::Cast(branchAddr)->Mask(UnconditionalBranchMask), BL);
-
-  // lookup_catch_trace() feeds the recovered address straight into
-  // smashableCallTarget().  A collapsed site has no readable target any more,
-  // so that has to come back null rather than decoding whatever instruction
-  // the recovery landed on -- reading a target out of the middle of the
-  // sequence would hand the unwinder a garbage address.
-  EXPECT_EQ(smashableCallTarget(collapsed), nullptr);
-  EXPECT_EQ(smashableCallTarget(inlineCallSiteFromRet(callRet)), nullptr);
-  EXPECT_EQ(jit::smashableCallStart(collapsed), nullptr);
+  // lookup_catch_trace() uses the recovered site to query the target.
+  EXPECT_EQ(jit::smashableCallTarget(recovered), nullptr);
+  EXPECT_EQ(jit::smashableCallTarget(call), nullptr);
+  EXPECT_EQ(jit::smashableCallStart(recovered), nullptr);
 }
 
 TEST(SmashableArm, CallFromRetAfterSmashNearLiteral) {
@@ -3274,9 +3531,7 @@ void checkInlineCallExecutes(bool far) {
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -3299,8 +3554,6 @@ void checkInlineCallExecutes(bool far) {
   auto const run = reinterpret_cast<int (*)()>(entry);
   EXPECT_EQ(run(), 11);
 
-  // Rebound: the literal is patched and the BLR collapses to a direct BL,
-  // leaving the dead literal load in place.
   smashCallInline(call, callee2);
   EXPECT_EQ(run(), 22);
 }
@@ -3320,13 +3573,7 @@ TEST(SmashableArm, InlineCallExecutesFarLiteral) {
  * prologue to an optimized one, incoming branches are redirected to a stub
  * before their translation is reclaimed, a debugger guard is installed.
  *
- * Collapsing the site to a direct branch makes every later smash a no-op --
- * the literal it writes is no longer what the branch reads.  The smash is
- * then dropped with no diagnostic in any build.  Jit.ArmSmashLiteralOnly
- * keeps the site indirect so it stays smashable for as long as it exists.
- *
- * Both settings are pinned here: the flag is what makes the difference, and a
- * test that only runs the fixed path would not show that.
+ * With PGO, both settings must allow rebinding until finalization.
  */
 void checkResmashAfterFirstSmash(bool far, bool literalOnly) {
   CodeBlock main;
@@ -3335,13 +3582,9 @@ void checkResmashAfterFirstSmash(bool far, bool literalOnly) {
   }
   SCOPE_EXIT { freeLowBlock(); };
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
+  SmashMode mode{true /* pgo */};
 
-  auto const oldLiteralOnly = Cfg::Jit::ArmSmashLiteralOnly;
   Cfg::Jit::ArmSmashLiteralOnly = literalOnly;
-  SCOPE_EXIT { Cfg::Jit::ArmSmashLiteralOnly = oldLiteralOnly; };
 
   CGMeta meta;
   MacroAssembler a { main };
@@ -3367,25 +3610,15 @@ void checkResmashAfterFirstSmash(bool far, bool literalOnly) {
   auto const run = reinterpret_cast<int (*)()>(entry);
   ASSERT_EQ(run(), 11);
 
-  // The first smash lands either way; without literal-only it also collapses
-  // the site, which is what costs us the second one.
   smashCallInline(call, callee2);
   ASSERT_EQ(run(), 22);
-
   smashCallInline(call, callee3);
-  if (literalOnly) {
-    EXPECT_EQ(run(), 33)
-      << "a re-smash must land while the site is still indirect";
-    EXPECT_EQ(smashableCallTarget(call), callee3)
-      << "and the site must still read back as a smashable call";
-  } else {
-    EXPECT_EQ(run(), 22)
-      << "known defect: a collapsed site drops every later smash.  If this "
-         "reads 33, directization became reversible and this branch should "
-         "assert that instead";
-    EXPECT_EQ(smashableCallTarget(call), nullptr)
-      << "a collapsed site has no readable target";
-  }
+  EXPECT_EQ(run(), 33);
+  EXPECT_EQ(smashableCallTarget(call), callee3);
+
+  EXPECT_EQ(optimizeSmashedCall(call), !literalOnly);
+  EXPECT_EQ(run(), 33);
+  EXPECT_EQ(possiblySmashableCall(call), literalOnly);
 }
 
 TEST(SmashableArm, ResmashLiteralOnlyNearLiteral) {
@@ -3398,35 +3631,53 @@ TEST(SmashableArm, ResmashLiteralOnlyFarLiteral) {
   checkResmashAfterFirstSmash(true /* far */, true /* literalOnly */);
 }
 
-TEST(SmashableArm, ResmashDroppedWhenCollapsedNearLiteral) {
+TEST(SmashableArm, ResmashBeforeOptimizationNearLiteral) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
   checkResmashAfterFirstSmash(false /* far */, false /* literalOnly */);
 }
 
-TEST(SmashableArm, ResmashDroppedWhenCollapsedFarLiteral) {
+TEST(SmashableArm, ResmashBeforeOptimizationFarLiteral) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
   checkResmashAfterFirstSmash(true /* far */, false /* literalOnly */);
 }
 
-/*
- * A veneer jmp collapses to a NOP, not to a direct branch, when its target
- * is the instruction after the site: smashJmpVeneer() picks the cheaper
- * encoding for that case.  A NOP is therefore a legitimate collapsed shape,
- * and a later smash of the same site has to recognise it as one.
- *
- * The inline form never gets here -- it emits `b #4` rather than a NOP -- and
- * a call cannot fall through, so this is specific to the veneer jmp.
- */
-TEST(SmashableArm, ResmashFallthroughCollapsedJmpVeneer) {
+TEST(SmashableArm, InlineFallthroughKeepsLoadAndBranchesToNextInstruction) {
+  SmashMode mode{true /* pgo */};
+  CodeBlock main;
+  if (!initLowBlock(4096, main)) {
+    GTEST_SKIP() << "could not map a code block below 4GB";
+  }
+  SCOPE_EXIT { freeLowBlock(); };
+  MacroAssembler a{main};
+  auto const initial = main.frontier();
+  a.Ret();
+
+  for (auto const far : {false, true}) {
+    SCOPED_TRACE(testing::Message() << "far=" << far);
+    CGMeta meta;
+    auto const jmp = jit::emitSmashableJmp(main, meta, initial, far);
+    auto const fallthrough = main.frontier();
+    a.Ret();
+    resolvePooledLiterals(main, meta);
+
+    EXPECT_FALSE(jit::smashJmp(jmp, fallthrough, TransKind::Profile));
+    EXPECT_EQ(jit::smashableJmpTarget(jmp), fallthrough);
+    EXPECT_FALSE(jit::smashJmp(jmp, initial));
+    EXPECT_TRUE(jit::smashJmp(jmp, fallthrough, TransKind::Live));
+    EXPECT_FALSE(jit::smashJmp(jmp, fallthrough, TransKind::Live));
+    EXPECT_TRUE(LoadLiteral::at(Instruction::Cast(jmp)));
+    auto const branch = Instruction::Cast(fallthrough - kInstructionSize);
+    ASSERT_EQ(branch->Mask(UnconditionalBranchMask), B);
+    EXPECT_EQ(branch->GetImmPCOffsetTarget(), Instruction::Cast(fallthrough));
+  }
+}
+
+// A fallthrough jump via a veneer can only become a NOP for a final target.
+void checkFallthroughJmpVeneer(bool pgo) {
   if (!arch::any<arch::ARM>()) { SUCCEED(); return; }
 
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
-
-  auto const oldLiteralOnly = Cfg::Jit::ArmSmashLiteralOnly;
-  Cfg::Jit::ArmSmashLiteralOnly = false;
-  SCOPE_EXIT { Cfg::Jit::ArmSmashLiteralOnly = oldLiteralOnly; };
+  SmashMode mode{pgo};
+  Cfg::Jit::ArmInlineSmashableJmp = false;
 
   CodeBlock main;
   if (!initLowBlock(4096, main)) {
@@ -3464,22 +3715,26 @@ TEST(SmashableArm, ResmashFallthroughCollapsedJmpVeneer) {
 
   ASSERT_TRUE(possiblySmashableJmpVeneer(branch));
 
-  smashJmpVeneer(branch, fallthrough);
+  smashJmp(branch, fallthrough);
+  if (pgo) {
+    ASSERT_EQ(smashableJmpTarget(branch), fallthrough);
+    smashJmp(branch, later);
+    EXPECT_EQ(smashableJmpTarget(branch), later);
+    smashJmp(branch, fallthrough);
+    ASSERT_TRUE(optimizeSmashedJmp(branch));
+  }
+  ASSERT_TRUE(Instruction::Cast(branch)->IsNop());
+  EXPECT_FALSE(possiblySmashableJmp(branch));
+  smashJmp(branch, fallthrough);
+  EXPECT_TRUE(Instruction::Cast(branch)->IsNop());
+}
 
-  auto const inst = Instruction::Cast(branch);
-  ASSERT_EQ(inst->Mask(SystemHintFMask), SystemHintFixed)
-    << "a fallthrough target should collapse the site to a NOP";
-  ASSERT_EQ(inst->ImmHint(), NOP);
-  ASSERT_FALSE(possiblySmashableJmpVeneer(branch))
-    << "and the collapsed site must no longer parse as a live one";
+TEST(SmashableArm, ResmashFallthroughJmpVeneer) {
+  checkFallthroughJmpVeneer(true /* pgo */);
+}
 
-  // The smash that used to abort: the site is collapsed, so this is dropped,
-  // but it must be recognised as collapsed rather than as corruption.
-  smashJmpVeneer(branch, later);
-
-  EXPECT_EQ(Instruction::Cast(branch)->Mask(SystemHintFMask), SystemHintFixed)
-    << "a dropped smash must leave the collapsed site alone";
-  EXPECT_EQ(Instruction::Cast(branch)->ImmHint(), NOP);
+TEST(SmashableArm, NonPgoCollapsesFallthroughOnBind) {
+  checkFallthroughJmpVeneer(false /* pgo */);
 }
 
 /*
@@ -3528,7 +3783,7 @@ void checkRelocatedInlineCall(bool shorten) {
   ASSERT_TRUE(possiblySmashableCall(call));
   ASSERT_EQ(smashableCallTarget(call), target);
   // Far before relocation: the site is the LDR, one past the ADRP.
-  ASSERT_EQ(inlineCallSiteFromRet(callRet), call + kInstructionSize);
+  ASSERT_EQ(jit::smashableCallFromRet(callRet), call + kInstructionSize);
 
   RelocationInfo rel;
   AreaIndex ai = AreaIndex::Main;
@@ -3556,7 +3811,7 @@ void checkRelocatedInlineCall(bool shorten) {
     relocated + (relocatedLoad.instrCount() + 1) * kInstructionSize;
   EXPECT_EQ(rel.adjustedAddressAfter(callRet), relocatedRet)
     << "the address after the call did not move with the shrunk site";
-  EXPECT_EQ(inlineCallSiteFromRet(relocatedRet),
+  EXPECT_EQ(jit::smashableCallFromRet(relocatedRet),
             relocated + (shorten ? 0 : kInstructionSize));
 
   ASSERT_EQ(meta.jmpTransIDs.size(), 1);
@@ -3576,18 +3831,10 @@ TEST(Relocation, PreserveFarInlineSmashableCall) {
 }
 
 void checkBoundCallProfiling(bool far, bool shorten) {
-  auto const oldInline = Cfg::Jit::ArmInlineSmashableCall;
-  Cfg::Jit::ArmInlineSmashableCall = true;
-  SCOPE_EXIT { Cfg::Jit::ArmInlineSmashableCall = oldInline; };
   auto const oldShortening = Cfg::Jit::ArmDisableAdrpLdrShortening;
   Cfg::Jit::ArmDisableAdrpLdrShortening = !shorten;
   SCOPE_EXIT { Cfg::Jit::ArmDisableAdrpLdrShortening = oldShortening; };
-  auto const oldRepoAuth = Cfg::Repo::Authoritative;
-  Cfg::Repo::Authoritative = true;
-  SCOPE_EXIT { Cfg::Repo::Authoritative = oldRepoAuth; };
-  auto const oldLiteralOnly = Cfg::Jit::ArmSmashLiteralOnly;
-  Cfg::Jit::ArmSmashLiteralOnly = false;
-  SCOPE_EXIT { Cfg::Jit::ArmSmashLiteralOnly = oldLiteralOnly; };
+  SmashMode mode{true /* pgo */};
 
   auto const emitter = assemble_string(
     R"(.function N bind_profile_caller() {
@@ -3691,6 +3938,11 @@ void checkBoundCallProfiling(bool far, bool shorten) {
   EXPECT_EQ(profiles.transRec(recordedID)->kind(), TransKind::Profile);
   EXPECT_EQ(profiles.transRec(recordedID)->funcId(), callerFunc->getFuncId());
   EXPECT_EQ(profiles.transCounter(recordedID), kBoundCalls + 1);
+
+  // Redirect the recorded caller under the prologue lock, as
+  // smashFuncCallers() does when profiling ends.
+  jit::smashCall(recordedCaller, initialTarget);
+  EXPECT_EQ(run(), 7);
 }
 
 TEST(Relocation, BindNearInlineCallPreservesProfiling) {

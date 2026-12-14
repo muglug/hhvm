@@ -299,9 +299,9 @@ enum class OptFuncScope {
  * Acquires the code and metadata locks once, and then processes all the
  * functions in `infos' by:
  *  1) relocating their translations into the TC in the order given by `infos';
- *  2) smashing all the calls and jumps between these translations;
- *  3) optimizing the calls and jumps smashed in step 2);
- *  4) invalidating the profiling translations selected by `scope';
+ *  2) binding calls and jumps, deferring eligible incoming branches;
+ *  3) invalidating the profiling translations selected by `scope';
+ *  4) finalizing deferred branches to permanent translation entries;
  *  5) publishing these translations.
  *
  * The caller must hold a ProfData/Treadmill session and keep `infos' alive

@@ -141,7 +141,21 @@ struct ProfTransRec {
    */
   uint32_t prologueArgs() const {
     assertx(m_kind == TransKind::ProfPrologue);
-    return m_prologueArgs;
+    return m_prologue.args;
+  }
+
+  // An optimized function may still have a profiling prologue while
+  // replacement code is being generated. Record the exact published entry
+  // under the same lock as the callers that must be redirected to it.
+  TCA optimizedPrologue() const {
+    assertx(isProflogue());
+    m_callers->lock.assertOwnedBySelf();
+    return m_prologue.optimized.get();
+  }
+  void setOptimizedPrologue(TCA entry) {
+    assertx(isProflogue());
+    m_callers->lock.assertOwnedBySelf();
+    m_prologue.optimized = entry;
   }
 
   /*
@@ -225,7 +239,10 @@ private:
   union {
     SrcKey m_lastSk;    // SrcKey of the last bytecode instr
                         // for non-prologue translations
-    uint32_t m_prologueArgs; // for prologues
+    struct {
+      uint32_t args;
+      LowTCA optimized;
+    } m_prologue;
   };
   SrcKey m_sk;
   union {

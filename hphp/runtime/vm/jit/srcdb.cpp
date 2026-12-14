@@ -32,19 +32,16 @@ namespace HPHP { namespace jit {
 
 TRACE_SET_MOD(trans)
 
-void IncomingBranch::patch(TCA dest) {
+bool IncomingBranch::patch(TCA dest, TransKind targetKind) {
   switch (type()) {
     case Tag::CALL:
-      smashCall(toSmash(), dest);
-      break;
+      return smashCall(toSmash(), dest, targetKind);
 
     case Tag::JMP:
-      smashJmp(toSmash(), dest);
-      break;
+      return smashJmp(toSmash(), dest, targetKind);
 
     case Tag::JCC:
-      smashJcc(toSmash(), dest);
-      break;
+      return smashJcc(toSmash(), dest, targetKind);
 
     case Tag::ADDR: {
       // Note that this effectively ignores a
@@ -58,6 +55,7 @@ void IncomingBranch::patch(TCA dest) {
       break;
     }
   }
+  return false;
 }
 
 bool IncomingBranch::optimize() {
@@ -143,19 +141,19 @@ void SrcRec::chainFrom(IncomingBranch br, TCA stub) {
           tc::isValidCodeAddress(br.toSmash()));
   TCA destAddr = getTopTranslation() ? getTopTranslation() : stub;
   assertx(destAddr);
+  if (br.patch(destAddr, m_topKind)) return;
   m_incomingBranches.push_back(br);
   TRACE(1, "SrcRec(%p)::chainFrom %p -> %p (type %d); %zd incoming branches\n",
         this,
         br.toSmash(), destAddr, static_cast<int>(br.type()),
         m_incomingBranches.size());
-  br.patch(destAddr);
 
   if (Cfg::Eval::EnableReusableTC) {
     tc::recordJump(br.toSmash(), this);
   }
 }
 
-void SrcRec::newTranslation(TransLoc loc,
+void SrcRec::newTranslation(TransLoc loc, TransKind kind,
                             GrowableVector<IncomingBranch>& tailBranches) {
   auto srLock = writelock();
   // When translation punts due to hitting limit, will generate one
@@ -164,12 +162,23 @@ void SrcRec::newTranslation(TransLoc loc,
           std::max(Cfg::Jit::MaxProfileTranslations,
                    Cfg::Jit::MaxTranslations));
 
+  // Direct branches bypass invalidation. A permanent chain must never
+  // lead into profiling code, whose counters can be freed after RTA.
+  // Optimized and live translations can share a chain, and either kind
+  // of chain can end in an interpreter fallback.
+  assert_flog(
+    !canCollapseOnBind() || !getTopTranslation() || kind == TransKind::Interp ||
+    isProfiling(m_topKind) == isProfiling(kind),
+    "Cannot append {} to a chain headed by {}", show(kind), show(m_topKind)
+  );
+
   TRACE(1, "SrcRec(%p)::newTranslation @%p, ", this, loc.entry());
 
   m_translations.push_back(loc);
   if (!m_topTranslation.get()) {
+    m_topKind = kind;
     m_topTranslation = loc.entry();
-    patchIncomingBranches(loc.entry());
+    patchIncomingBranches(loc.entry(), kind);
   }
 
   /*
@@ -187,7 +196,7 @@ void SrcRec::newTranslation(TransLoc loc,
    * translation possibly for this same situation.)
    */
   for (auto& br : m_tailFallbackJumps) {
-    br.patch(loc.entry());
+    br.patch(loc.entry(), kind);
   }
 
   // This is the new tail translation, so store the fallback jump list
@@ -208,14 +217,14 @@ void SrcRec::smashFallbacksToStub(TCA stub) {
   m_tailFallbackJumps.clear();
 }
 
-void SrcRec::patchIncomingBranches(TCA newStart) {
+void SrcRec::patchIncomingBranches(TCA newStart, TransKind kind) {
   TRACE(1, "%zd incoming branches to rechain\n", m_incomingBranches.size());
 
-  for (auto &br : m_incomingBranches) {
-    TRACE(1, "SrcRec(%p)::newTranslation rechaining @%p -> %p\n",
-          this, br.toSmash(), newStart);
-    br.patch(newStart);
-  }
+  auto const end = std::remove_if(
+    m_incomingBranches.begin(), m_incomingBranches.end(),
+    [&] (IncomingBranch br) { return br.patch(newStart, kind); }
+  );
+  m_incomingBranches.setEnd(end);
 }
 
 void SrcRec::removeIncomingBranch(TCA toSmash) {
@@ -245,16 +254,48 @@ void SrcRec::removeIncomingBranchesInRange(TCA start, TCA frontier) {
   m_incomingBranches.setEnd(end);
 }
 
+void SrcRec::finalizeIncomingBranches(TCA entry,
+                                      const jit::fast_set<TCA>& sites) {
+  tc::assertOwnsCodeLock();
+  tc::assertOwnsMetadataLock();
+  assertx(Cfg::Repo::Authoritative && !Cfg::Eval::EnableReusableTC);
+  auto srLock = writelock();
+  // An existing chain keeps its current head when newTranslation appends
+  // another translation. Only an empty chain will start at entry.
+  if (getTopTranslation()) return;
+
+  // Invalidation may have pointed these sites back at a translation stub.
+  // Compact once per destination, keeping every site we couldn't optimize
+  // on the list for normal publication and any subsequent patches.
+  auto const end = std::remove_if(
+    m_incomingBranches.begin(), m_incomingBranches.end(),
+    [&] (IncomingBranch br) {
+      if (!sites.contains(br.toSmash())) return false;
+      br.patch(entry);
+      return br.optimize();
+    }
+  );
+  m_incomingBranches.setEnd(end);
+}
+
 void SrcRec::replaceOldTranslations(TCA transStub) {
   auto srLock = writelock();
+
+  // A live or optimized head may already have callers that were removed
+  // from m_incomingBranches. Repeated invalidation of an empty chain is OK.
+  assert_flog(
+    !canCollapseOnBind() || (!isLive(m_topKind) && !isOptimized(m_topKind)),
+    "Cannot invalidate a permanent {} entry", show(m_topKind)
+  );
 
   // Everyone needs to give up on old translations; send them to the provided
   // translate stub.
   auto translations = std::move(m_translations);
   m_tailFallbackJumps.clear();
   m_topTranslation = nullptr;
+  m_topKind = TransKind::Invalid;
   assertx(!Cfg::Repo::Authoritative || Cfg::Jit::PGO);
-  patchIncomingBranches(transStub);
+  patchIncomingBranches(transStub, TransKind::Anchor);
 
   // Now that we've smashed all the IBs for these translations they should be
   // unreachable-- to prevent a race we treadmill here and then reclaim their

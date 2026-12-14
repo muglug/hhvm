@@ -43,14 +43,18 @@ namespace {
  * Smash the callers of the ProfPrologue associated with `rec' to call a new
  * prologue at `start' address.
  */
-void smashFuncCallers(TCA start, ProfTransRec* rec) {
+void smashFuncCallers(TCA start, ProfTransRec* rec, TransKind kind) {
   assertOwnsMetadataLock();
   assertx(rec->isProflogue());
 
   auto lock = rec->lockCallerList();
 
+  // Callers may already branch directly to a published optimized prologue.
+  // Neither a second optimization nor a fallback can redirect them.
+  assertx(!canCollapseOnBind() || !rec->optimizedPrologue());
+  if (kind == TransKind::OptPrologue) rec->setOptimizedPrologue(start);
   for (auto toSmash : rec->mainCallers()) {
-    smashCall(toSmash, start);
+    smashCall(toSmash, start, kind);
   }
 
   rec->clearAllCallers();
@@ -110,7 +114,7 @@ void PrologueTranslator::smashBackup() {
   if (kind == TransKind::OptPrologue) {
     assertx(proflogueTransId != kInvalidTransID);
     auto const rec = profData()->transRec(proflogueTransId);
-    smashFuncCallers(jit::tc::ustubs().fcallHelperThunk, rec);
+    smashFuncCallers(ustubs().fcallHelperThunk, rec, TransKind::Anchor);
   }
 }
 
@@ -198,6 +202,10 @@ void PrologueTranslator::publishCodeImpl() {
 
   const auto start = entry();
   assertx(start);
+  // bindCall treats a cached prologue without a profiling record as live.
+  // Its record must be visible before we expose the profiling entry.
+  assertx(!canCollapseOnBind() || !isProfiling(kind) ||
+          profData()->prologueTransRec(func, paramIndex()));
   TRACE(2, "funcPrologue %s(%u) setting prologue %p\n",
         func->fullName()->data(), nPassed, start);
   func->setPrologue(paramIndex(), start);
@@ -206,7 +214,7 @@ void PrologueTranslator::publishCodeImpl() {
   if (kind == TransKind::OptPrologue) {
     assertx(proflogueTransId != kInvalidTransID);
     auto const rec = profData()->transRec(proflogueTransId);
-    smashFuncCallers(start, rec);
+    smashFuncCallers(start, rec, kind);
   }
 }
 

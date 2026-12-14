@@ -98,12 +98,13 @@ void smashCmpq(TCA inst, uint32_t imm) {
   *reinterpret_cast<uint32_t*>(inst + kSmashCmpqImmOff) = imm;
 }
 
-void smashCall(TCA inst, TCA target) {
+bool smashCall(TCA inst, TCA target, TransKind /*targetKind*/) {
   always_assert(is_aligned(inst, Alignment::SmashCall));
   X64Assembler::patchCall(inst, inst, target);
+  return false;
 }
 
-void smashJmp(TCA inst, TCA target) {
+bool smashJmp(TCA inst, TCA target, TransKind /*targetKind*/) {
   always_assert(is_aligned(inst, Alignment::SmashJmp));
 
   // Smashing jmps can be tricky because we sometimes override the entire five
@@ -146,11 +147,13 @@ void smashJmp(TCA inst, TCA target) {
       *reinterpret_cast<uint32_t*>(inst + 1) = imm;
     }
   }
+  return false;
 }
 
-void smashJcc(TCA inst, TCA target) {
+bool smashJcc(TCA inst, TCA target, TransKind /*targetKind*/) {
   always_assert(is_aligned(inst, Alignment::SmashJcc));
   X64Assembler::patchJcc(inst, inst, target);
+  return false;
 }
 
 void smashInterceptJcc(TCA inst) {

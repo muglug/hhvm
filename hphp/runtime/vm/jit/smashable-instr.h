@@ -68,10 +68,12 @@ size_t smashableJmpLen();
 size_t smashableJccLen();
 size_t smashableInterceptLen();
 
+// True when this process can permanently redirect a live ARM branch.
+// A bind must additionally establish that its destination is permanent.
+bool canCollapseOnBind();
+
 /*
  * Emit a smashable instruction and return the instruction's address.
- *
- * For jcc_and_jmp, return a pair of (jcc_addr, jmp_addr).
  */
 TCA emitSmashableMovq(CodeBlock& cb, CGMeta& fixups, uint64_t imm,
                       PhysReg d, bool emitFarLiteral = false);
@@ -89,13 +91,17 @@ TCA emitSmashableJcc(CodeBlock& cb, CGMeta& fixups, TCA target,
  * they still behave appropriately (e.g., a fallthrough jmp can be smashed to a
  * nop sequence).
  *
- * The `smashJcc' routine leaves the condition unchanged if `cc' is CC_None.
+ * For branches, supply the actual published target kind when known.
+ * Return true if the site collapsed and should no longer be tracked.
  */
 void smashMovq(TCA inst, uint64_t imm);
 void smashCmpq(TCA inst, uint32_t imm);
-void smashCall(TCA inst, TCA target);
-void smashJmp(TCA inst, TCA target);
-void smashJcc(TCA inst, TCA target);
+bool smashCall(TCA inst, TCA target,
+               TransKind targetKind = TransKind::Invalid);
+bool smashJmp(TCA inst, TCA target,
+              TransKind targetKind = TransKind::Invalid);
+bool smashJcc(TCA inst, TCA target,
+              TransKind targetKind = TransKind::Invalid);
 void smashInterceptJcc(TCA inst);
 void smashInterceptJmp(TCA inst);
 
@@ -131,8 +137,9 @@ TCA smashableCallFromRet(TCA ret);
 TCA smashableCallStart(TCA inst);
 
 /*
- * Optimize a smashable instruction in place after it has been smashed.  Returns
- * whether or not the instruction was optimized.
+ * Optimize a finalized instruction before publication. This can prevent
+ * further smashing, so the site must no longer need rebinding. Returns
+ * whether the instruction was optimized.
  */
 bool optimizeSmashedCall(TCA inst);
 bool optimizeSmashedJmp(TCA inst);

@@ -23,6 +23,7 @@
 #include "hphp/util/growable-vector.h"
 #include "hphp/util/trace.h"
 
+#include "hphp/runtime/vm/jit/containers.h"
 #include "hphp/runtime/vm/jit/stack-offsets.h"
 #include "hphp/runtime/vm/jit/types.h"
 #include "hphp/runtime/vm/srckey.h"
@@ -84,7 +85,8 @@ struct IncomingBranch {
   void adjust(TCA addr) {
     m_ptr.set(m_ptr.tag(), addr);
   }
-  void patch(TCA dest);
+  // A collapsed branch no longer needs to be tracked for rebinding.
+  bool patch(TCA dest, TransKind targetKind = TransKind::Invalid);
   bool optimize();
   TCA target() const;
   std::string show() const;
@@ -223,7 +225,10 @@ struct SrcRec final {
    */
   void removeIncomingBranch(TCA toSmash);
   void removeIncomingBranchesInRange(TCA start, TCA frontier);
-  void newTranslation(TransLoc newStart,
+  // Only sites in unpublished code may be rewritten. The first translation
+  // at 'entry' must remain valid for the lifetime of the caller.
+  void finalizeIncomingBranches(TCA entry, const jit::fast_set<TCA>& sites);
+  void newTranslation(TransLoc newStart, TransKind kind,
                       GrowableVector<IncomingBranch>& inProgressTailBranches);
   void smashFallbacksToStub(TCA stub);
   void replaceOldTranslations(TCA transStub);
@@ -243,13 +248,16 @@ struct SrcRec final {
   }
 
 private:
-  void patchIncomingBranches(TCA newStart);
+  void patchIncomingBranches(TCA newStart, TransKind kind);
 
 private:
   // This either points to the most recent translation in the
   // translations vector, or if hasDebuggerGuard() it points to the
   // debug guard.
   AtomicLowTCA m_topTranslation{nullptr};
+  // Read and written only under m_lock. Appending to the chain does not
+  // change the kind of its entry.
+  TransKind m_topKind{TransKind::Invalid};
 
   /*
    * The following members are all protected by the m_lock SharedMutex.

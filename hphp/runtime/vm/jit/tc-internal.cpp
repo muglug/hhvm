@@ -37,6 +37,7 @@
 #include "hphp/runtime/vm/jit/prof-data.h"
 #include "hphp/runtime/vm/jit/relocation.h"
 #include "hphp/runtime/vm/jit/service-requests.h"
+#include "hphp/runtime/vm/jit/smashable-instr.h"
 #include "hphp/runtime/vm/jit/srcdb.h"
 #include "hphp/runtime/vm/jit/tc-intercept.h"
 #include "hphp/runtime/vm/jit/tc-record.h"
@@ -926,6 +927,23 @@ void Translator::publishMetaInternal() {
 
 void Translator::publishCodeInternal() {
   assertx(transMeta.has_value());
+  // Both body and prologue binds can become permanent. Full RTA must
+  // finish invalidating profiles before live code becomes reachable.
+  // Profiling membership alone persists even after the code is replaced.
+  if (debug && Cfg::Jit::PGO && canCollapseOnBind()) {
+    DEBUG_ONLY auto const pd = profData();
+    if (isProfiling(kind)) {
+      assertx(pd && !mcgen::retranslateAllComplete());
+      // An async optimizer marks the function optimized before replacing
+      // its code. A prologue job already in flight can still finish then.
+      assertx(!pd->optimized(sk.func()) ||
+              sk.func()->atomicFlags().check(Func::Flags::LockedForAsyncJit));
+    } else if (isLive(kind)) {
+      assertx(!mcgen::retranslateAllPending());
+      assertx(!pd || !pd->profiling(sk.func()) ||
+              pd->optimized(sk.func()) || mcgen::retranslateAllComplete());
+    }
+  }
   this->publishCodeImpl();
   updateCodeSizeCounters();
 }

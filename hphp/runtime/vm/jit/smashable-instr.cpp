@@ -25,6 +25,9 @@
 
 #include "hphp/util/arch.h"
 #include "hphp/util/asm-x64.h"
+#include "hphp/util/configs/eval.h"
+#include "hphp/util/configs/jit.h"
+#include "hphp/util/configs/repo.h"
 #include "hphp/util/data-block.h"
 
 namespace HPHP::jit {
@@ -45,6 +48,11 @@ size_t smashableJmpLen() {
 }
 size_t smashableJccLen() {
   return ARCH_SWITCH_CALL(smashableJccLen);
+}
+
+bool canCollapseOnBind() {
+  return arch::any<arch::ARM>() && Cfg::Repo::Authoritative &&
+         !Cfg::Eval::EnableReusableTC && !Cfg::Jit::ArmSmashLiteralOnly;
 }
 
 TCA emitSmashableMovq(CodeBlock& cb, CGMeta& fixups, uint64_t imm,
@@ -80,20 +88,20 @@ void smashCmpq(TCA inst, uint32_t imm) {
   always_assert(inst);
   return ARCH_SWITCH_CALL(smashCmpq, inst, imm);
 }
-void smashCall(TCA inst, TCA target) {
+bool smashCall(TCA inst, TCA target, TransKind targetKind) {
   always_assert(inst);
   always_assert(target);
-  return ARCH_SWITCH_CALL(smashCall, inst, target);
+  return ARCH_SWITCH_CALL(smashCall, inst, target, targetKind);
 }
-void smashJmp(TCA inst, TCA target) {
+bool smashJmp(TCA inst, TCA target, TransKind targetKind) {
   always_assert(inst);
   always_assert(target);
-  return ARCH_SWITCH_CALL(smashJmp, inst, target);
+  return ARCH_SWITCH_CALL(smashJmp, inst, target, targetKind);
 }
-void smashJcc(TCA inst, TCA target) {
+bool smashJcc(TCA inst, TCA target, TransKind targetKind) {
   always_assert(inst);
   always_assert(target);
-  return ARCH_SWITCH_CALL(smashJcc, inst, target);
+  return ARCH_SWITCH_CALL(smashJcc, inst, target, targetKind);
 }
 void smashInterceptJcc(TCA inst) {
   always_assert(inst);
@@ -137,7 +145,7 @@ ConditionCode smashableJccCond(TCA inst) {
  * length.  ARM's inline call is not a fixed *sequence* -- a far literal puts an
  * ADRP in front of the LDR -- but the ADRP is a prefix, so `ret - len` always
  * lands on the LDR, and every ARM parser accepts a site named by its LDR and
- * walks back to the ADRP itself (see smashableInlineLoad()).  The result is
+ * walks back to the ADRP itself (see readInlineLoad()).  The result is
  * therefore the site start for a near call and the LDR for a far one, which is
  * what all the smashable*Target/smash* entry points expect.
  */

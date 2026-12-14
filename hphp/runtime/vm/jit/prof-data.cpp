@@ -48,7 +48,7 @@ ProfTransRec::ProfTransRec(SrcKey lastSk, SrcKey sk, RegionDescPtr region,
 ProfTransRec::ProfTransRec(SrcKey sk, uint32_t nArgs, uint32_t asmSize)
     : m_kind(TransKind::ProfPrologue)
     , m_asmSize(asmSize)
-    , m_prologueArgs(nArgs)
+    , m_prologue{nArgs, nullptr}
     , m_sk(sk)
     , m_callers{}
 {

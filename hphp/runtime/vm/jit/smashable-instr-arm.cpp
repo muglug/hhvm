@@ -27,6 +27,7 @@
 
 #include "hphp/util/asm-x64.h"
 #include "hphp/util/configs/jit.h"
+#include "hphp/util/configs/repo.h"
 #include "hphp/util/data-block.h"
 
 #include "hphp/vixl/hphp-compat.h"
@@ -35,14 +36,7 @@ namespace HPHP::jit::arm {
 
 namespace {
 
-/*
- * Word-level decoding of an inline site's load.
- *
- * Each predicate takes a copy of the instruction rather than its address.  A
- * concurrent retirement NOPs the LDR and then the ADRP, so two reads of the
- * same site can straddle that and yield a decode describing neither state --
- * in particular a literal address belonging to neither.
- */
+// Snapshot each instruction once when decoding a live site.
 uint32_t readInstWord(TCA addr) {
   assert_flog(addr != nullptr, "readInstWord: null address\n");
   assert_flog(
@@ -88,16 +82,9 @@ bool isUnsignedLdrWord(const Word& w) {
  * The inline site named by `inst`, read once per word.
  *
  * `inst` is the site start (LDR near, ADRP far) or, for a far site reached
- * from a return address, its LDR.  Nothing here is read twice: a concurrent
- * retirement NOPs the LDR and then the ADRP, so a second read of the same
- * word can see a different site, and a decode mixing the two describes
- * neither -- in particular it yields a literal address belonging to neither.
- * Every address below is arithmetic on `inst`, never a load through it.
- *
- * Not a parse means either a NOP -- another thread part-way through retiring,
- * which is a legal state -- or a shape we do not emit.  Callers that know the
- * address must name a site report the difference; see
- * assertAlreadyCollapsedInline().
+ * from a return address, its LDR. An optimized site has NOPs in place of
+ * the load. A live bind can leave the load intact. Both stop matching
+ * once the branch is direct.
  */
 struct InlineLoad {
   bool ok{false};
@@ -105,6 +92,7 @@ struct InlineLoad {
   TCA  start{nullptr};    // ADRP for far, LDR for near
   TCA  literal{nullptr};
   TCA  branch{nullptr};   // the B{L}R the load feeds
+  uint32_t branchWord{0};
 
   explicit operator bool() const { return ok; }
 };
@@ -169,6 +157,7 @@ InlineLoad readInlineLoad(TCA inst, uint32_t branchMask, uint32_t branchOp) {
   if (wb->Mask(branchMask) != branchOp) return r;
   if (wb->Rn() != ldrReg) return r;
 
+  r.branchWord = wb.raw;
   r.ok = true;
   return r;
 }
@@ -189,18 +178,6 @@ void assertInlineLiteralOutsideSite(const InlineLoad& load,
 
 static bool useSmashedCallInline() { return Cfg::Jit::ArmInlineSmashableCall; }
 static bool useSmashedJmpInline() { return Cfg::Jit::ArmInlineSmashableJmp; }
-
-/*
- * Literal-only smashing: patch the pooled literal and stop there, leaving the
- * indirect B{L}R (or the B{L} to the veneer) in place.
- *
- * Collapsing a site to a direct branch is one-way -- the literal stops being
- * what the branch reads, and for the inline form retirement then NOPs the load
- * that named it -- so a later re-smash of a still-tracked site has nothing to
- * write and is dropped.  Staying indirect keeps every site re-smashable for as
- * long as it exists, at the cost of the direct branch.
- */
-static bool smashLiteralOnly() { return Cfg::Jit::ArmSmashLiteralOnly; }
 
 size_t smashableCallLenActual() {
   return useSmashedCallInline() ? smashableCallLenInline()
@@ -472,7 +449,8 @@ namespace {
 bool canOptimizeSmashedBranch(TCA target) {
   // Direct branches cannot be resmashed or guarded. Stubs are temporary, and
   // a smashable veneer may itself be retargeted concurrently.
-  return Cfg::Repo::Authoritative &&
+  return !Cfg::Jit::ArmSmashLiteralOnly &&
+         Cfg::Repo::Authoritative &&
          !svcreq::isStub(target) &&
          !isSmashableVeneer(vixl::Instruction::CastConst(target));
 }
@@ -481,14 +459,6 @@ bool canOptimizeSmashedBranch(TCA target) {
 
 ///////////////////////////////////////////////////////////////////////////////
 // possiblySmashable* — Inline variants
-
-// The inline load is either a near LDR-literal (1 instr) or an ADRP+LDR far
-// pair (2 instrs), followed by the indirect branch (BLR for call, BR for jmp).
-// Returns the parsed load when `inst` starts a 32-bit inline load whose branch
-// (at inst + instrCount instructions) matches `branchMask`/`branchOp` and reads
-// the loaded register; otherwise returns an invalid LoadLiteral.
-namespace {
-}
 
 bool possiblySmashableCallInline(TCA inst) {
   using namespace vixl;
@@ -501,48 +471,53 @@ bool possiblySmashableJmpInline(TCA inst) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// possiblySmashable* — Veneer variants (exact original code)
+// possiblySmashable* — Veneer variants
+
+namespace {
+
+bool matchesBranch(const Word& branch, uint32_t op) {
+  using namespace vixl;
+  return op == B_cond ? branch->Mask(ConditionalBranchMask) == op
+                      : branch->Mask(UnconditionalBranchMask) == op;
+}
+
+// A concurrent bind can bypass the veneer or turn a jump into a NOP.
+// Decode both the opcode and displacement from the same snapshot.
+TCA veneerLiteral(TCA inst, const Word& branch, uint32_t op) {
+  if (!matchesBranch(branch, op)) return nullptr;
+  auto const veneer =
+    branch->GetImmPCOffsetTarget(vixl::Instruction::CastConst(inst));
+  auto const load = smashableVeneerLoad(veneer);
+  return load ? load.literalAddress(veneer) : nullptr;
+}
+
+}
 
 bool possiblySmashableCallVeneer(TCA inst) {
-  using namespace vixl;
-
-  auto const bl = Instruction::Cast(inst);
-
-  return (bl->Mask(UnconditionalBranchMask) == BL &&
-          isSmashableVeneer(bl->ImmPCOffsetTarget()));
+  return veneerLiteral(inst, Word{inst}, vixl::BL);
 }
 
 bool possiblySmashableJmpVeneer(TCA inst) {
-  using namespace vixl;
-
-  auto const b = Instruction::Cast(inst);
-
-  return (b->Mask(UnconditionalBranchMask) == B &&
-          isSmashableVeneer(b->ImmPCOffsetTarget()));
+  return veneerLiteral(inst, Word{inst}, vixl::B);
 }
 
 bool possiblySmashableJcc(TCA inst) {
-  using namespace vixl;
-
-  auto const b = Instruction::Cast(inst);
-
-  return b->IsCondBranchImm() && isSmashableVeneer(b->ImmPCOffsetTarget());
+  return veneerLiteral(inst, Word{inst}, vixl::B_cond);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // possiblySmashable* — Dispatchers
 
 bool possiblySmashableCall(TCA inst) {
-  // One form is live per process, so ask about that one.  Accepting either
-  // would report a site as smashable that the configured path cannot smash.
-  return useSmashedCallInline() ? possiblySmashableCallInline(inst)
-                                : possiblySmashableCallVeneer(inst);
+  return useSmashedCallInline()
+    ? possiblySmashableCallInline(inst)
+    : possiblySmashableCallVeneer(inst);
 }
 
 bool possiblySmashableJmp(TCA inst) {
-  // See possiblySmashableCall().
-  return useSmashedJmpInline() ? possiblySmashableJmpInline(inst)
-                               : possiblySmashableJmpVeneer(inst);
+  return useSmashedJmpInline()
+    ? possiblySmashableJmpInline(inst)
+    : possiblySmashableJmpVeneer(inst);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -587,43 +562,11 @@ void checkSmashDestination(TCA site, TCA addr, const char* what) {
     what, site, addr);
 }
 
-// Replace one instruction, having first confirmed the word being replaced is
-// the one we parsed.
-void smashInstExpecting(TCA site, TCA addr, uint32_t mask, uint32_t op,
-                        uint32_t newInst, const char* what) {
-  checkSmashDestination(site, addr, what);
-  DEBUG_ONLY auto const cur = vixl::Instruction::Cast(addr);
-  // The word already holding what we are about to write is not a failure.
-  // Two threads can bind the same site at once -- tc-bind.cpp takes no lock
-  // when the callee prologue is not profiled -- and they compute the same
-  // instruction, so the loser of the race arrives to find its own rewrite
-  // already done.  That was always benign; only the expectation is new.
-  // Anything else means we are looking at the wrong site.
-  assert_flog(
-    cur->Mask(mask) == op || cur->InstructionBits() == newInst,
-    "smash {}: expected to replace a {:#010x}-shaped instruction at {}, "
-    "found {:#010x}\n",
-    what, op, addr, cur->InstructionBits());
-  smashInst(addr, newInst);
-}
-
-}
-
-namespace {
-
 bool isDirectBranch(TCA addr) {
   using namespace vixl;
-  auto const op = Instruction::Cast(addr)->Mask(UnconditionalBranchMask);
+  auto const op = Word{addr}->Mask(UnconditionalBranchMask);
   return op == B || op == BL;
 }
-
-bool isNop(TCA addr) {
-  return isNopWord(Word{addr});
-}
-
-}
-
-namespace {
 
 /*
  * The one legitimate reason a smash finds no live site: it was already
@@ -654,32 +597,9 @@ void assertAlreadyCollapsedInline(TCA inst, const char* what) {
                   inst, what);
 }
 
-/* Veneer: the site is the single branch, retargeted in place. */
-void assertAlreadyCollapsedVeneer(TCA inst, const char* what) {
-  assertCollapsed(isDirectBranch(inst), inst, what);
-}
-
-/*
- * As above, but a jmp whose target is the next instruction collapses to a NOP
- * rather than a branch to it -- see smashJmpVeneer(), which picks the
- * cheaper encoding.  A call has no such form, so it keeps the stricter check.
- */
-void assertAlreadyCollapsedJmpVeneer(TCA inst, const char* what) {
-  assertCollapsed(isDirectBranch(inst) || isNop(inst), inst, what);
-}
-
-}
-
-namespace {
-
-/*
- * After a rebind the literal must hold what we wrote, and any collapsed branch
- * must agree with it.  A site where they disagree is what a misdirected smash
- * leaves behind, and nothing notices until it executes.
- */
 void verifyLiteralWrite(TCA inst, TCA literal, TCA target,
                         const char* what) {
-  DEBUG_ONLY auto const got = *reinterpret_cast<uint32_t*>(literal);
+  DEBUG_ONLY auto const got = readTarget32(literal);
   assert_flog(
     got == makeTarget32(target),
     "smash {}: literal for site {} holds {:#x} after writing {:#x}\n",
@@ -695,237 +615,156 @@ void verifyCollapsedBranch(TCA inst, TCA branchAddr, TCA target,
     what, inst, reinterpret_cast<const void*>(branch->ImmPCOffsetTarget()), target);
 }
 
-
+// A profiling target can still be replaced, even if the caller is live
+// or other functions have already been optimized. Treat unknown PGO
+// targets the same way until the binder can identify the destination.
+bool keepSmashable(TransKind kind) {
+  return !canCollapseOnBind() ||
+         (Cfg::Jit::PGO && !isLive(kind) && !isOptimized(kind));
 }
 
-void smashCallInline(TCA inst, TCA target) {
-  using namespace vixl;
-  // Snapshot the load before claiming the site; same-target contenders lose.
-  auto const load =
-    readInlineLoad(inst, UnconditionalBranchToRegisterMask, BLR);
-  if (!load) {
-    // Either a NOP, meaning another thread is part-way through retiring this
-    // site, or a shape we never emit.  Only the branch tells them apart.
-    assertAlreadyCollapsedInline(inst, "call inline");
-    return;
+// Patch the literal first for threads still using the indirect path.
+// Only one binder can replace the branch we decoded, even if several
+// binders resolved the same permanent target.
+bool replaceBranch(TCA site, TCA addr, uint32_t expected, uint32_t replacement,
+                   TCA target, const char* what) {
+  checkSmashDestination(site, addr, what);
+  if (!__atomic_compare_exchange_n(reinterpret_cast<uint32_t*>(addr),
+                                   &expected, replacement, false,
+                                   __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+    return false;
   }
-  assertInlineLiteralOutsideSite(load, "call inline");
-  auto const start = load.start;
-  auto const branchAddr = load.branch;
-  auto const literal = load.literal;
+  DataBlock::syncDirect(addr, addr + vixl::kInstructionSize);
+  if (target) verifyCollapsedBranch(site, addr, target, what);
+  return true;
+}
 
-  // Claim the site by moving the literal to our target.  Losing means another
-  // thread is smashing it and owns the collapse and the retirement below.
-  checkSmashDestination(start, literal, "inline literal");
-  auto const expected = readTarget32(literal);
-  if (!casTarget32(literal, expected, target)) return;
-  verifyLiteralWrite(start, literal, target, "call inline");
+bool patchInline(TCA inst, TCA target, uint32_t op, const char* what,
+                 bool keepSmashable) {
+  using namespace vixl;
+  auto const load = readInlineLoad(inst, UnconditionalBranchToRegisterMask, op);
+  if (!load) {
+    assertAlreadyCollapsedInline(inst, what);
+    return false;
+  }
+  assertInlineLiteralOutsideSite(load, what);
+  // A jump into the middle of its own sequence means fallthrough.
+  auto const end = load.branch + kInstructionSize;
+  if (op == BR && target > load.start && target < end) target = end;
 
-  // Smash BLR → BL (single instruction).  The dead (ADRP+)LDR remains but is
-  // harmless — it loads into rAsm which the BL ignores.
-  int64_t offset = target - branchAddr;
-  if (!smashLiteralOnly() && canOptimizeSmashedBranch(target) &&
-      is_int28(offset)) {
-    CodeBlock cb;
-    uint32_t newInst;
-    cb.init((TCA)&newInst, kInstructionSize, "smashCall");
-    MacroAssembler a{cb};
+  checkSmashDestination(load.start, load.literal, "inline literal");
+  patchTarget32(load.literal, target);
+  verifyLiteralWrite(load.start, load.literal, target, what);
+
+  auto const offset = target - load.branch;
+  if (keepSmashable || !is_int28(offset) || !canOptimizeSmashedBranch(target)) {
+    return false;
+  }
+
+  // As with the original inline encoding, live BR/BLR replacement relies
+  // on behavior beyond Arm's concurrent instruction modification guarantee.
+  // Leave the (ADRP+)LDR intact for cores that still execute the old branch.
+  CodeBlock cb;
+  uint32_t replacement;
+  cb.init(reinterpret_cast<TCA>(&replacement), kInstructionSize, what);
+  MacroAssembler a{cb};
+  if (op == BLR) {
     a.bl(offset >> kInstructionSizeLog2);
-    smashInstExpecting(start, branchAddr, UnconditionalBranchToRegisterMask,
-                       BLR, newInst, "call inline BLR->BL");
-    verifyCollapsedBranch(start, branchAddr, target, "call inline");
-  }
-}
-
-void smashJmpInline(TCA inst, TCA target) {
-  using namespace vixl;
-  // See smashCallInline(): snapshot before the same-target claim.
-  auto const load =
-    readInlineLoad(inst, UnconditionalBranchToRegisterMask, BR);
-  if (!load) {
-    assertAlreadyCollapsedInline(inst, "jmp inline");
-    return;
-  }
-  assertInlineLiteralOutsideSite(load, "jmp inline");
-  auto const start = load.start;
-  auto const branchAddr = load.branch;
-  auto const literal = load.literal;
-
-  // If the target is within the smashable jmp itself, redirect it to the end
-  // so we don't branch into the middle of our own sequence.
-  auto const seqEnd = branchAddr + kInstructionSize;
-  if (target > start && target < seqEnd) target = seqEnd;
-
-  checkSmashDestination(start, literal, "inline literal");
-  auto const expected = readTarget32(literal);
-  if (!casTarget32(literal, expected, target)) return;
-  verifyLiteralWrite(start, literal, target, "jmp inline");
-
-  // Smash BR → B (single instruction).  The (ADRP+)LDR before it becomes dead.
-  int64_t offset = target - branchAddr;
-  if (!smashLiteralOnly() && canOptimizeSmashedBranch(target) &&
-      is_int28(offset)) {
-    CodeBlock cb;
-    uint32_t newInst;
-    cb.init((TCA)&newInst, kInstructionSize, "smashJmp");
-    MacroAssembler a{cb};
+  } else {
     a.b(offset >> kInstructionSizeLog2);
-    smashInstExpecting(start, branchAddr, UnconditionalBranchToRegisterMask,
-                       BR, newInst, "jmp inline BR->B");
-    verifyCollapsedBranch(start, branchAddr, target, "jmp inline");
   }
+  return replaceBranch(load.start, load.branch, load.branchWord, replacement,
+                       target, what);
 }
 
-///////////////////////////////////////////////////////////////////////////////
-// smash* — Veneer variants (exact original code)
-
-void smashCallVeneer(TCA inst, TCA target) {
+// Only the branch word can change on a live path. Rewriting the veneer for
+// an out-of-range B.cond is reserved for pre-publication optimization.
+bool optimizeVeneerBranch(TCA inst, TCA target, Word branch) {
   using namespace vixl;
-
-  if (!possiblySmashableCallVeneer(inst)) {
-    // The optimization at the end of this function may already have turned
-    // this site into a direct branch, for which the probe returns false.
-    assertAlreadyCollapsedVeneer(inst, "call veneer");
-    return;
+  if (!target) return false;
+  auto const offset = target - inst;
+  if (branch->IsCondBranchImm() ? !is_int21(offset) : !is_int28(offset)) {
+    return false;
   }
+  if (!canOptimizeSmashedBranch(target)) return false;
 
-  auto const bl = Instruction::Cast(inst);
-  auto const veneer = bl->ImmPCOffsetTarget();
-  auto const veneerLoad = smashableVeneerLoad(veneer);
-  assert_flog(veneerLoad,
-                     "smash call veneer: {} has no veneer load at {}\n",
-                     inst, reinterpret_cast<const void*>(veneer));
-  patchTarget32(veneerLoad.literalAddress(veneer), target);
-  {
-    DEBUG_ONLY auto const got =
-      *reinterpret_cast<uint32_t*>(veneerLoad.literalAddress(veneer));
-    assert_flog(
-      got == makeTarget32(target),
-      "smash call veneer: veneer literal for {} holds {:#x} after "
-      "writing {:#x}\n", inst, got, makeTarget32(target));
-  }
-
-  // If the target can be reached through a direct call, patch the original.
-  int64_t offset = target - inst;
-  if (!smashLiteralOnly() && canOptimizeSmashedBranch(target) &&
-      is_int28(offset)) {
+  auto const fallthrough =
+    offset == kInstructionSize && matchesBranch(branch, B);
+  auto replacement = branch.raw;
+  if (fallthrough) {
     CodeBlock cb;
-    uint32_t newInst;
-    cb.init((TCA)&newInst, kInstructionSize, "smashCall");
+    cb.init(reinterpret_cast<TCA>(&replacement), kInstructionSize,
+            "optimizeSmashedJmp");
     MacroAssembler a{cb};
-    a.bl(offset >> kInstructionSizeLog2);
-    smashInstExpecting(inst, inst, UnconditionalBranchMask, BL, newInst,
-                       "call veneer BL retarget");
-    verifyCollapsedBranch(inst, inst, target, "call veneer");
+    a.nop();
+  } else {
+    // Retain the opcode, link bit and condition.
+    auto const patch = Instruction::Cast(reinterpret_cast<TCA>(&replacement));
+    patch->SetImmPCOffsetTarget(Instruction::Cast(target),
+                                Instruction::Cast(inst));
   }
+
+  return replaceBranch(inst, inst, branch.raw, replacement,
+                       fallthrough ? nullptr : target, "optimize veneer branch");
 }
 
-void smashJmpVeneer(TCA inst, TCA target) {
-  using namespace vixl;
-  if (!possiblySmashableJmpVeneer(inst)) {
-    // The optimization at the end of this function may already have turned
-    // this site into a direct branch, or into a NOP when the target was the
-    // next instruction; the probe returns false for both.
-    assertAlreadyCollapsedJmpVeneer(inst, "jmp veneer");
-    return;
+bool patchVeneer(TCA inst, TCA target, uint32_t op, const char* what,
+                 bool keepSmashable) {
+  auto const branch = Word{inst};
+  auto const literal = veneerLiteral(inst, branch, op);
+  if (!literal) {
+    assertCollapsed(matchesBranch(branch, op) ||
+                    (op == vixl::B && isNopWord(branch)), inst, what);
+    return false;
   }
 
-  // If the target is within the smashable jmp, then set the target to the
-  // end. This mirrors logic in x86_64 with the exception that ARM cannot
-  // replace the entire smashable jmp with nops.
-  if (target > inst && target - inst <= smashableJmpLenVeneer()) {
+  // Threads may still take the old branch after we redirect it.
+  checkSmashDestination(inst, literal, what);
+  patchTarget32(literal, target);
+  verifyLiteralWrite(inst, literal, target, what);
+
+  return !keepSmashable && optimizeVeneerBranch(inst, target, branch);
+}
+
+}
+
+bool smashCallInline(TCA inst, TCA target, TransKind kind) {
+  return patchInline(inst, target, vixl::BLR, "call inline", keepSmashable(kind));
+}
+
+bool smashJmpInline(TCA inst, TCA target, TransKind kind) {
+  return patchInline(inst, target, vixl::BR, "jmp inline", keepSmashable(kind));
+}
+
+bool smashCallVeneer(TCA inst, TCA target, TransKind kind) {
+  return patchVeneer(inst, target, vixl::BL, "call veneer", keepSmashable(kind));
+}
+
+bool smashJmpVeneer(TCA inst, TCA target, TransKind kind) {
+  // Redirect a jump into the middle of the site to its end.
+  if (target > inst && target - inst < smashableJmpLenVeneer()) {
     target = inst + smashableJmpLenVeneer();
   }
-
-  auto const b = Instruction::Cast(inst);
-  auto const veneer = b->ImmPCOffsetTarget();
-  auto const veneerLoad = smashableVeneerLoad(veneer);
-  assert_flog(veneerLoad,
-                     "smash jmp veneer: {} has no veneer load at {}\n",
-                     inst, reinterpret_cast<const void*>(veneer));
-  patchTarget32(veneerLoad.literalAddress(veneer), target);
-  {
-    DEBUG_ONLY auto const got =
-      *reinterpret_cast<uint32_t*>(veneerLoad.literalAddress(veneer));
-    assert_flog(
-      got == makeTarget32(target),
-      "smash jmp veneer: veneer literal for {} holds {:#x} after "
-      "writing {:#x}\n", inst, got, makeTarget32(target));
-  }
-
-  // If the target can be reached through a direct jump, patch the original.
-  int64_t offset = target - inst;
-  if (!smashLiteralOnly() && canOptimizeSmashedBranch(target) &&
-      is_int28(offset)) {
-    CodeBlock cb;
-    uint32_t newInst;
-    cb.init((TCA)&newInst, kInstructionSize, "smashJmp");
-    MacroAssembler a{cb};
-    // offset == 4 means the target is the instruction after the site, so a NOP
-    // and a branch there are the same thing; the NOP is the cheaper encoding.
-    auto const fallsThrough = offset == kInstructionSize;
-    if (fallsThrough) {
-      a.nop();
-    } else {
-      a.b(offset >> kInstructionSizeLog2);
-    }
-    smashInstExpecting(inst, inst, UnconditionalBranchMask, B, newInst,
-                       "jmp veneer B retarget");
-    if (!fallsThrough) {
-      verifyCollapsedBranch(inst, inst, target, "jmp veneer");
-    }
-  }
+  return patchVeneer(inst, target, vixl::B, "jmp veneer", keepSmashable(kind));
 }
 
-void smashJcc(TCA inst, TCA target) {
-  using namespace vixl;
-
-  if (!possiblySmashableJcc(inst)) {
-    // Same shape as the call and jmp paths: the only legitimate reason a jcc
-    // stops matching is that it was already optimized into a direct
-    // conditional branch.  Prove it rather than assume it -- a stale address
-    // would otherwise be silently "smashed" into nothing.
-    assertCollapsed(
-      Instruction::Cast(inst)->Mask(ConditionalBranchMask) == B_cond,
-      inst, "jcc");
-    return;
-  }
-
-  auto const b = Instruction::Cast(inst);
-  auto const veneer = b->ImmPCOffsetTarget();
-  patchTarget32(smashableVeneerLoad(veneer).literalAddress(veneer), target);
-
-  // If the target can be reached through a direct branch, patch the original.
-  int64_t offset = target - inst;
-  if (!smashLiteralOnly() && canOptimizeSmashedBranch(target) &&
-      is_int21(offset)) {
-    CodeBlock cb;
-    uint32_t newInst;
-    cb.init((TCA)&newInst, kInstructionSize, "smashJcc");
-    MacroAssembler a{cb};
-    auto const cond = static_cast<Condition>(b->ConditionBranch());
-    a.b(offset >> kInstructionSizeLog2, cond);
-    smashInst(inst, newInst);
-  }
+bool smashJcc(TCA inst, TCA target, TransKind kind) {
+  return patchVeneer(inst, target, vixl::B_cond, "jcc", keepSmashable(kind));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // smash* — Dispatchers
 
-// The form is fixed for the life of the process -- the flag is read only when
-// emitting -- so the dispatchers select on the flag rather than re-deriving the
-// form from the bytes.  Do not call a form-specific entry point on a site the
-// flag did not produce: the inline parser returns nothing for a veneer site
-// and vice versa, which reads as "not smashable" rather than as an error.
-
-void smashCall(TCA inst, TCA target) {
-  if (useSmashedCallInline()) return smashCallInline(inst, target);
-  smashCallVeneer(inst, target);
+bool smashCall(TCA inst, TCA target, TransKind kind) {
+  return useSmashedCallInline()
+    ? smashCallInline(inst, target, kind)
+    : smashCallVeneer(inst, target, kind);
 }
 
-void smashJmp(TCA inst, TCA target) {
-  if (useSmashedJmpInline()) return smashJmpInline(inst, target);
-  smashJmpVeneer(inst, target);
+bool smashJmp(TCA inst, TCA target, TransKind kind) {
+  return useSmashedJmpInline()
+    ? smashJmpInline(inst, target, kind)
+    : smashJmpVeneer(inst, target, kind);
 }
 
 void smashInterceptJcc(TCA /*inst*/) {
@@ -975,56 +814,39 @@ TCA smashableJmpTargetInline(TCA inst) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// smashable*Target — Veneer variants (exact original code)
+// smashable*Target — Veneer variants
 
-TCA smashableCallTargetVeneer(TCA inst) {
-  if (!possiblySmashableCallVeneer(inst)) return nullptr;
-  using namespace vixl;
-  auto const bl = Instruction::Cast(inst);
-  auto const veneer = bl->ImmPCOffsetTarget();
-  assertx(isSmashableVeneer(veneer));
-  auto const target32 =
-    *reinterpret_cast<uint32_t*>(
-      smashableVeneerLoad(veneer).literalAddress(veneer)
-    );
+namespace {
+
+TCA veneerTarget(TCA inst, uint32_t op) {
+  auto const literal = veneerLiteral(inst, Word{inst}, op);
+  if (!literal) return nullptr;
+  auto const target32 = readTarget32(literal);
   assertx((target32 & 3) == 0);
   return reinterpret_cast<TCA>(target32);
+}
+
+}
+
+TCA smashableCallTargetVeneer(TCA inst) {
+  return veneerTarget(inst, vixl::BL);
 }
 
 TCA smashableJmpTargetVeneer(TCA inst) {
-  if (!possiblySmashableJmpVeneer(inst)) return nullptr;
-  using namespace vixl;
-  auto const b = Instruction::Cast(inst);
-  auto const veneer = b->ImmPCOffsetTarget();
-  assertx(isSmashableVeneer(veneer));
-  auto const target32 =
-    *reinterpret_cast<uint32_t*>(
-      smashableVeneerLoad(veneer).literalAddress(veneer)
-    );
-  assertx((target32 & 3) == 0);
-  return reinterpret_cast<TCA>(target32);
+  return veneerTarget(inst, vixl::B);
 }
 
 TCA smashableJccTarget(TCA inst) {
-  if (!possiblySmashableJcc(inst)) return nullptr;
-  using namespace vixl;
-  auto const b = Instruction::Cast(inst);
-  auto const veneer = b->ImmPCOffsetTarget();
-  assertx(isSmashableVeneer(veneer));
-  auto const target32 =
-    *reinterpret_cast<uint32_t*>(
-      smashableVeneerLoad(veneer).literalAddress(veneer)
-    );
-  assertx((target32 & 3) == 0);
-  return reinterpret_cast<TCA>(target32);
+  return veneerTarget(inst, vixl::B_cond);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
 // smashable*Target — Dispatchers
 
 TCA smashableCallTarget(TCA inst) {
-  return useSmashedCallInline() ? smashableCallTargetInline(inst)
-                                : smashableCallTargetVeneer(inst);
+  return useSmashedCallInline()
+    ? smashableCallTargetInline(inst)
+    : smashableCallTargetVeneer(inst);
 }
 
 TCA smashableCallLiteral(TCA inst) {
@@ -1034,16 +856,13 @@ TCA smashableCallLiteral(TCA inst) {
       readInlineLoad(inst, UnconditionalBranchToRegisterMask, BLR);
     return load ? load.literal : nullptr;
   }
-  if (!possiblySmashableCall(inst)) return nullptr;
-  auto const veneer = Instruction::Cast(inst)->ImmPCOffsetTarget();
-  auto const load = smashableVeneerLoad(veneer);
-  if (!load) return nullptr;
-  return load.literalAddress(veneer);
+  return veneerLiteral(inst, Word{inst}, BL);
 }
 
 TCA smashableJmpTarget(TCA inst) {
-  return useSmashedJmpInline() ? smashableJmpTargetInline(inst)
-                               : smashableJmpTargetVeneer(inst);
+  return useSmashedJmpInline()
+    ? smashableJmpTargetInline(inst)
+    : smashableJmpTargetVeneer(inst);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -1064,7 +883,6 @@ bool optimizeSmashedCallInline(TCA inst) {
   auto const load =
     readInlineLoad(inst, UnconditionalBranchToRegisterMask, BLR);
   if (!load) return false;
-  if (smashLiteralOnly()) return false;
   assertInlineLiteralOutsideSite(load, "optimize call inline");
   auto const target32 = readTarget32(load.literal);
   if (!target32) return false;
@@ -1072,8 +890,8 @@ bool optimizeSmashedCallInline(TCA inst) {
   auto const target = reinterpret_cast<TCA>(target32);
   if (!canOptimizeSmashedBranch(target)) return false;
   auto const start = load.start;
-  // NOP(s) + B{L}, branch left in the slot the B{L}R occupied -- the shape
-  // smashCall/JmpInline() also leave.  The branch has to stay last: fixups,
+  // NOP(s) + BL, with the BL in the slot the BLR occupied. The branch
+  // has to stay last: fixups,
   // catch traces and FuncOrder are keyed on the return address.  Range-check
   // the displacement actually encoded, which is measured from that slot and
   // not from the site start.
@@ -1106,7 +924,6 @@ bool optimizeSmashedJmpInline(TCA inst) {
   auto const load =
     readInlineLoad(inst, UnconditionalBranchToRegisterMask, BR);
   if (!load) return false;
-  if (smashLiteralOnly()) return false;
   assertInlineLiteralOutsideSite(load, "optimize jmp inline");
   auto const target32 = readTarget32(load.literal);
   if (!target32) return false;
@@ -1141,29 +958,25 @@ bool optimizeSmashedJmpInline(TCA inst) {
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-// optimizeSmashed* — Veneer variants (original code)
+// optimizeSmashed* — Veneer variants
 
 bool optimizeSmashedJcc(TCA inst) {
   using namespace vixl;
 
-  if (!possiblySmashableJcc(inst)) return false;
-
-  // Notice that this optimization prevents a debugger guard from being
-  // installed later, so we only perform it in repo authoritative mode.
-  if (smashLiteralOnly()) return false;
-  if (!Cfg::Repo::Authoritative) return false;
-
-  auto const b = Instruction::Cast(inst);
   auto const target = smashableJccTarget(inst);
-  assertx(target);
-  auto offset = (intptr_t)target - (intptr_t)b;
-  assertx(!is_int21(offset)); // otherwise smashJcc would have optimized it
+  if (!target) return false;
+  if (is_int21(target - inst)) {
+    return optimizeVeneerBranch(inst, target, Word{inst});
+  }
+  if (!canOptimizeSmashedBranch(target)) return false;
 
+  // Out of conditional-branch range. The veneer can still use a direct B.
+  auto const b = Instruction::Cast(inst);
   auto const veneer = b->ImmPCOffsetTarget();
   auto const load = smashableVeneerLoad(veneer);
   assertx(load);
 
-  offset = (intptr_t)target - (intptr_t)veneer;
+  auto const offset = (intptr_t)target - (intptr_t)veneer;
 
   if (is_int28(offset)) {
     auto const veneerInstrs = load.instrCount() + 1; // load + BR
@@ -1178,6 +991,7 @@ bool optimizeSmashedJcc(TCA inst) {
     for (auto i = size_t{1}; i < veneerInstrs; ++i) {
       a.nop();
     }
+    tmpBlock.sync();
     return true;
   }
 
@@ -1187,15 +1001,16 @@ bool optimizeSmashedJcc(TCA inst) {
 ///////////////////////////////////////////////////////////////////////////////
 // optimizeSmashed* — Dispatchers
 
-// Unlike the other dispatchers there is no flag to read: the veneer form
-// has no optimization, so the inline attempt is the whole answer.  It parses
-// the site, so a veneer site simply fails to match and returns false.
 bool optimizeSmashedCall(TCA inst) {
-  return optimizeSmashedCallInline(inst);
+  if (useSmashedCallInline()) return optimizeSmashedCallInline(inst);
+  auto const target = smashableCallTargetVeneer(inst);
+  return optimizeVeneerBranch(inst, target, Word{inst});
 }
 
 bool optimizeSmashedJmp(TCA inst) {
-  return optimizeSmashedJmpInline(inst);
+  if (useSmashedJmpInline()) return optimizeSmashedJmpInline(inst);
+  auto const target = smashableJmpTargetVeneer(inst);
+  return optimizeVeneerBranch(inst, target, Word{inst});
 }
 
 ///////////////////////////////////////////////////////////////////////////////

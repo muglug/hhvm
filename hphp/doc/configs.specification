@@ -2393,16 +2393,14 @@ The format can be found in hphp/tools/configs/generate_configs.rs
 
 - bool Jit.ArmSmashLiteralOnly = false, rehn
 
-  When true, smashing an ARM call/jmp/jcc writes only the pooled literal and
-  leaves the branch indirect, instead of collapsing the site to a direct
-  branch once the target is in range. Collapsing is one-way: the literal
-  stops being what the branch reads, so a later re-smash of a still-tracked
-  site finds nothing to patch and is silently dropped. Callers that
-  legitimately re-smash -- rebinding a caller from a profiling prologue to an
-  optimized one, redirecting incoming branches before a translation is
-  reclaimed, installing a debugger guard -- get no effect. Staying indirect
-  keeps every site re-smashable for its whole life, at the cost of one
-  indirect branch per smashable site.
+  Disable conversion of ARM smashable calls and jumps to direct branches.
+  When true, binding updates only the target literal for both inline and
+  veneer encodings. This also disables conversion during RetranslateAll.
+  When false, repo-authoritative code with reusable TC disabled can bind
+  directly to permanent targets in range. Under PGO, profiling and unknown
+  targets remain patchable. Live inline conversion replaces BR or BLR
+  outside Arm's concurrent instruction modification guarantee. To avoid
+  those replacements, enable this flag or disable both inline settings.
 
 - std::string Jit.LogAllInlineRegions = "", UNKNOWN
 

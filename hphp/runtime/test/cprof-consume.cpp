@@ -89,6 +89,13 @@
 #include "hphp/util/configs/server.h"
 #include "hphp/util/service-data.h"
 #include "hphp/util/sha1.h"
+#ifdef __aarch64__
+#include "hphp/runtime/vm/jit/service-request-handlers.h"
+#include "hphp/runtime/vm/jit/smashable-instr.h"
+#include "hphp/runtime/vm/jit/vasm-gen.h"
+#include "hphp/runtime/vm/jit/vasm-instr.h"
+#include "hphp/vixl/hphp-compat.h"
+#endif
 
 namespace HPHP::jit::cprof {
 namespace {
@@ -1298,11 +1305,13 @@ INSTANTIATE_TEST_SUITE_P(
   WorkerCounts, ContProfUnitPreloadTest, testing::Values(1, 4)
 );
 
-void checkCapturedDirectCallers(ProfData& profData, Func* callee, Func* caller) {
+using ProfileCalls = std::vector<std::pair<TCA, TransID>>;
+
+void checkCapturedDirectCallers(ProfData& profData, Func* callee, Func* caller,
+                                ProfileCalls& calls) {
   auto const entry = SrcKey{callee, 0, false, SrcKey::FuncEntryTag{}};
   auto const srcRec = tc::findSrcRec(entry);
   ASSERT_NE(nullptr, srcRec);
-  std::vector<std::pair<TCA, TransID>> calls;
   uint64_t expectedCount = 0;
   {
     auto lock = srcRec->readlock();
@@ -1467,6 +1476,114 @@ void checkCapturedCallStackPostconditions(ProfData& profData, Func* caller) {
   }
 }
 
+#ifdef __aarch64__
+void checkBoundCall(TCA site, TCA target, bool profiling) {
+  if (profiling || Cfg::Jit::ArmSmashLiteralOnly) {
+    EXPECT_EQ(target, smashableCallTarget(site));
+    return;
+  }
+  // Live patching replaces the branch in place, leaving the inline load.
+  auto inst = vixl::Instruction::Cast(site);
+  if (Cfg::Jit::ArmInlineSmashableCall) {
+    if (inst->IsAdrp()) inst = inst->GetNextInstruction();
+    inst = inst->GetNextInstruction();
+  }
+  ASSERT_EQ(vixl::BL, inst->Mask(vixl::UnconditionalBranchMask));
+  EXPECT_EQ(nullptr, smashableCallTarget(site));
+  EXPECT_EQ(vixl::Instruction::Cast(target), inst->GetImmPCOffsetTarget());
+}
+
+// Exercise the immutable bind stub's C++ entry point. Calls to a function
+// entry go through SrcRec instead and never reach this path.
+void checkPrologueBind(Func* callee, uint32_t nargs, bool profiling,
+                       TCA stale = nullptr) {
+  CGMeta meta;
+  auto const stub = tc::ustubs().immutableBindCallStub;
+  {
+    auto const lock = tc::lockCode();
+    auto view = tc::code().view(TransKind::Live);
+    vwrap(view.main(), view.data(), meta, [&] (Vout& v) {
+      v.unit().context.emplace(TransIDSet{}, 0, TransKind::Live,
+                               SrcKey{callee, 0, ResumeMode::None});
+      v << callphps{stub, RegSet{}, callee, nargs};
+      v << syncpoint{Fixup::direct(0, SBInvOffset{0})};
+      v << ret{RegSet{}};
+    }, nullptr, CodeKind::CrossTrace, false /* relocate */);
+  }
+  ASSERT_EQ(1, meta.smashableCallData.size());
+  ASSERT_EQ(1, meta.fixups.size());
+  auto const site = meta.smashableCallData.begin()->first;
+  auto const rip = meta.fixups.front().first;
+  auto const toSmash = smashableCallFromRet(rip);
+  auto const branch = vixl::Instruction::Cast(rip - vixl::kInstructionSize);
+  if (Cfg::Jit::ArmInlineSmashableCall) {
+    ASSERT_EQ(vixl::BLR, branch->Mask(vixl::UnconditionalBranchToRegisterMask));
+  } else {
+    ASSERT_EQ(vixl::BL, branch->Mask(vixl::UnconditionalBranchMask));
+  }
+  ASSERT_EQ(stub, smashableCallTarget(site));
+  ASSERT_EQ(site, smashableCallStart(toSmash));
+  if (stale) {
+    ASSERT_NE(stale, callee->getPrologue(nargs));
+    tc::bindCall(toSmash, stale, callee, nargs);
+    EXPECT_EQ(stub, smashableCallTarget(site));
+  }
+  auto const target = svcreq::handleBindCall(toSmash, callee, nargs);
+  ASSERT_EQ(callee->getPrologue(nargs), target);
+  ASSERT_TRUE(tc::code().inMain(target));
+  EXPECT_EQ(toSmash, smashableCallFromRet(rip));
+  checkBoundCall(site, target, profiling);
+}
+
+void checkFinalizedCalls(ProfData& pd, const Unit& unit,
+                         const ProfileCalls& calls) {
+  auto const entry = [&](size_t i) {
+    return tc::findSrcRec(
+      SrcKey{unit.funcs()[i], 0, false, SrcKey::FuncEntryTag{}}
+    );
+  };
+  auto const callee = entry(0);
+  auto const caller = entry(1);
+  auto const target = callee->getTopTranslation();
+  size_t profilingCalls = 0;
+  size_t pendingCalls = 0;
+  {
+    auto lock = callee->readlock();
+    for (auto const& br : callee->incomingBranches()) {
+      if (br.type() != IncomingBranch::Tag::CALL) continue;
+      if (pd.jmpTransID(br.toSmash()) == kInvalidTransID) {
+        ++pendingCalls;
+      } else {
+        ++profilingCalls;
+      }
+    }
+  }
+  // Even calls in old profiling code can go direct once their target is
+  // permanent. Verify that each site actually follows the new entry.
+  EXPECT_EQ(Cfg::Jit::ArmSmashLiteralOnly ? calls.size() : 0, profilingCalls);
+  for (auto const& [site, _] : calls) checkBoundCall(site, target, false);
+  size_t directCalls = 0;
+  auto lock = caller->readlock();
+  for (auto const& loc : caller->translations()) {
+    for (auto pc = loc.mainStart(); pc < loc.mainEnd();
+         pc += vixl::kInstructionSize) {
+      auto const inst = vixl::Instruction::Cast(pc);
+      if (inst->Mask(vixl::UnconditionalBranchMask) == vixl::BL &&
+          inst->GetImmPCOffsetTarget() == vixl::Instruction::Cast(target)) {
+        ++directCalls;
+      }
+    }
+  }
+  if (Cfg::Jit::ArmSmashLiteralOnly) {
+    EXPECT_GT(pendingCalls, 0);
+    EXPECT_EQ(0, directCalls);
+  } else {
+    EXPECT_EQ(0, pendingCalls);
+    EXPECT_GT(directCalls, 0);
+  }
+}
+#endif
+
 enum class NativeProfileCheck { None, Callers, StackPostconditions };
 
 void runNativeRetranslateAll(
@@ -1492,6 +1609,13 @@ void runNativeRetranslateAll(
   auto const oldConcurrently = std::exchange(Cfg::Jit::Concurrently, 1);
   auto const oldProfileBCSize =
     std::exchange(Cfg::Jit::ProfileBCSize, 1 << 20);
+  // Keep both calls in the optimized caller for the finalization check.
+  auto const oldInlining = Cfg::HHIR::EnableGenTimeInlining;
+  auto const oldReuse = Cfg::Eval::EnableReusableTC;
+  if (profileCheck == NativeProfileCheck::Callers) {
+    Cfg::HHIR::EnableGenTimeInlining = false;
+    Cfg::Eval::EnableReusableTC = false;
+  }
   // Keep the call and function-entry snapshots independently capturable.
   auto const oldMaxRegionInstrs = Cfg::Jit::MaxRegionInstrs;
   if (stackPostconditions) Cfg::Jit::MaxRegionInstrs = 1;
@@ -1520,6 +1644,8 @@ void runNativeRetranslateAll(
     Cfg::Jit::ProfileThreshold = oldProfileThreshold;
     Cfg::Jit::Concurrently = oldConcurrently;
     Cfg::Jit::ProfileBCSize = oldProfileBCSize;
+    Cfg::HHIR::EnableGenTimeInlining = oldInlining;
+    Cfg::Eval::EnableReusableTC = oldReuse;
     Cfg::Jit::MaxRegionInstrs = oldMaxRegionInstrs;
     Cfg::Jit::PGOUsePostConditions = oldPostConditions;
     Cfg::Jit::WorkerThreads = oldWorkers;
@@ -1610,10 +1736,19 @@ void runNativeRetranslateAll(
     checkCapturedCallStackPostconditions(*profData, unit->funcs()[1]);
     return;
   }
+  ProfileCalls profileCalls;
   if (profileCheck == NativeProfileCheck::Callers) {
-    checkCapturedDirectCallers(*profData, unit->funcs()[0], unit->funcs()[1]);
+    checkCapturedDirectCallers(
+      *profData, unit->funcs()[0], unit->funcs()[1], profileCalls
+    );
+#ifdef __aarch64__
+    checkPrologueBind(unit->funcs()[0], 0, true);
+#endif
   }
 
+#ifdef __aarch64__
+  auto const profPrologue = unit->funcs()[0]->getPrologue(0);
+#endif
   ASSERT_FALSE(mcgen::retranslateAllScheduled());
   mcgen::checkRetranslateAll(true, true);
   ASSERT_TRUE(mcgen::retranslateAllComplete());
@@ -1634,11 +1769,34 @@ void runNativeRetranslateAll(
     } else {
       EXPECT_NE(0, srcRec->numTrans());
       EXPECT_TRUE(tc::code().inMain(func->getPrologue(0)));
+      // Both profiling callers and newly bound edges must follow the
+      // SrcRec through invalidation and publication of the optimized entry.
+      auto lock = srcRec->readlock();
+      for (auto const& branch : srcRec->incomingBranches()) {
+        EXPECT_EQ(srcRec->getTopTranslation(), branch.target()) << branch.show();
+      }
     }
     auto const result = invoke(func);
     ASSERT_TRUE(result.isInteger());
     EXPECT_EQ(calls ? 100 : 100 + i, result.toInt64());
   }
+
+#ifdef __aarch64__
+  if (profileCheck == NativeProfileCheck::Callers) {
+    checkFinalizedCalls(*profData, *unit, profileCalls);
+    // The profiled arity may have an optimized prologue. The unvisited
+    // arity must get a new live prologue even with PGO enabled.
+    checkPrologueBind(unit->funcs()[0], 0, false);
+    checkPrologueBind(unit->funcs()[0], 1, false);
+    if (!Cfg::Jit::ArmSmashLiteralOnly) {
+      // Simulate a request after ProfData is discarded, with a bind that
+      // fetched the profiling entry before invalidation.
+      *rl_profData = nullptr;
+      SCOPE_EXIT { *rl_profData = profData; };
+      checkPrologueBind(unit->funcs()[0], 0, false, profPrologue);
+    }
+  }
+#endif
 }
 
 struct NativeRetranslateAllTest : testing::TestWithParam<int> {};
@@ -1653,11 +1811,46 @@ TEST_P(NativeRetranslateAllTest, FilteredEmptyCohortStillInvalidatesProfiles) {
   runRepoTest([&] { runNativeRetranslateAll(numWorkers, true); });
 }
 
+template<class F>
+void runCallBindingTest(F test) {
+#ifdef __aarch64__
+  // Keep the encoding fixed throughout each child process.
+  for (auto const useInline : {true, false}) {
+    SCOPED_TRACE(useInline ? "inline calls" : "veneer calls");
+    runRepoTest([&] {
+      Cfg::Jit::ArmInlineSmashableCall = useInline;
+      Cfg::Jit::ArmInlineSmashableJmp = useInline;
+      test();
+    });
+  }
+#else
+  runRepoTest(test);
+#endif
+}
+
 TEST(ContProfCapture, CapturesDirectCallsAcrossEntryAndPrologueSources) {
-  runRepoTest([] {
+  runCallBindingTest([] {
     runNativeRetranslateAll(1, false, NativeProfileCheck::Callers);
   });
 }
+
+#ifdef __aarch64__
+TEST(ContProfCapture, LiveCallsBindDirectlyAfterRetranslateAll) {
+  runCallBindingTest([] {
+    // Leave both functions out of the optimized batch. The next invocation
+    // must bind the new live caller to a live entry with PGO still enabled.
+    Cfg::Eval::EnableAsyncJITLive = false;
+    runNativeRetranslateAll(1, true, NativeProfileCheck::Callers);
+  });
+}
+
+TEST(ContProfCapture, LiteralOnlyKeepsOptimizedCallsPatchable) {
+  runCallBindingTest([] {
+    Cfg::Jit::ArmSmashLiteralOnly = true;
+    runNativeRetranslateAll(1, false, NativeProfileCheck::Callers);
+  });
+}
+#endif
 
 TEST(ContProfCapture, CapturesNativeCallsWithTemporaryStackSlots) {
   runRepoTest([] {
@@ -1973,6 +2166,15 @@ void optimizeStartupFunctions(int numWorkers,
     }
     auto const prologue = func->getPrologue(numArgs);
     if (eagerPrologues) EXPECT_TRUE(tc::code().inMain(prologue));
+#ifdef __aarch64__
+    if (data == StartupProfileData::Prologues && i == names.size() - 1) {
+      // This prologue was optimized independently of full RTA. Its original
+      // profiling record still exists, but callers can bind directly.
+      ASSERT_FALSE(mcgen::retranslateAllComplete());
+      ASSERT_NE(nullptr, profData->prologueTransRec(func, numArgs));
+      checkPrologueBind(func, numArgs, false);
+    }
+#endif
     auto const result = Variant::attach(g_context->invokeFuncFew(
       func, nullptr, 0, nullptr, nullptr, RuntimeCoeffects::fixme(), false
     ));
@@ -2000,7 +2202,8 @@ TEST_P(ContProfStartupOptimizeTest, PreservesUnrelatedProfiling) {
 
 TEST_P(ContProfStartupOptimizeTest, PublishesObservedProloguesBeforeCalls) {
   auto const numWorkers = GetParam();
-  runRepoTest([&] {
+  runCallBindingTest([&] {
+    Cfg::Eval::EnableReusableTC = false;
     optimizeStartupFunctions(numWorkers, false, false, StartupProfileData::Prologues);
   });
 }

@@ -88,13 +88,20 @@ TCA emitSmashableJcc(CodeBlock& cb, CGMeta& meta, TCA target,
                      ConditionCode cc);
 void smashMovq(TCA inst, uint64_t imm);
 void smashCmpq(TCA inst, uint32_t imm);
-void smashCall(TCA inst, TCA target);
-void smashCallInline(TCA inst, TCA target);
-void smashCallVeneer(TCA inst, TCA target);
-void smashJmp(TCA inst, TCA target);
-void smashJmpInline(TCA inst, TCA target);
-void smashJmpVeneer(TCA inst, TCA target);
-void smashJcc(TCA inst, TCA target);
+bool smashCall(TCA inst, TCA target,
+               TransKind targetKind = TransKind::Invalid);
+bool smashCallInline(TCA inst, TCA target,
+                     TransKind targetKind = TransKind::Invalid);
+bool smashCallVeneer(TCA inst, TCA target,
+                     TransKind targetKind = TransKind::Invalid);
+bool smashJmp(TCA inst, TCA target,
+              TransKind targetKind = TransKind::Invalid);
+bool smashJmpInline(TCA inst, TCA target,
+                    TransKind targetKind = TransKind::Invalid);
+bool smashJmpVeneer(TCA inst, TCA target,
+                    TransKind targetKind = TransKind::Invalid);
+bool smashJcc(TCA inst, TCA target,
+              TransKind targetKind = TransKind::Invalid);
 void smashInterceptJcc(TCA inst);
 void smashInterceptJmp(TCA inst);
 
@@ -141,7 +148,9 @@ inline uint32_t makeTarget32(T target) {
 }
 
 inline void patchTarget32(TCA inst, TCA target) {
-  *reinterpret_cast<uint32_t*>(inst) = makeTarget32(target);
+  assertx((reinterpret_cast<uintptr_t>(inst) & 3) == 0);
+  __atomic_store_n(reinterpret_cast<uint32_t*>(inst), makeTarget32(target),
+                   __ATOMIC_RELAXED);
   auto const begin = inst;
   auto const end = begin + 4;
   DataBlock::syncDirect(begin, end);
@@ -155,39 +164,9 @@ inline void patchTarget64(TCA inst, TCA target) {
   DataBlock::syncDirect(begin, end);
 }
 
-/*
- * Read a smashable literal, to be paired with casTarget32() below.
- */
 inline uint32_t readTarget32(TCA inst) {
   assertx((reinterpret_cast<uintptr_t>(inst) & 3) == 0);
   return __atomic_load_n(reinterpret_cast<uint32_t*>(inst), __ATOMIC_RELAXED);
-}
-
-/*
- * Claim a smashable site: move its literal to `target`, but only if it still
- * holds `expected`, which the caller read before it began.  A false return
- * means another thread moved the literal in the meantime and is smashing this
- * site, so this one must leave it alone -- in particular it must not collapse
- * the branch or retire the load, or the two threads would disagree about
- * which target the site has.
- *
- * Sound as a claim because a literal only ever moves from one target to
- * another and never back to a value it held before, so a successful exchange
- * cannot be an ABA.  Finding it already set to `target` is a loss too: this
- * thread read the slot before it began, so a value it did not write means
- * another thread got there first and owns the site.
- */
-inline bool casTarget32(TCA inst, uint32_t expected, TCA target) {
-  assertx((reinterpret_cast<uintptr_t>(inst) & 3) == 0);
-  auto const want = makeTarget32(target);
-  if (expected == want) return false;
-  auto* const slot = reinterpret_cast<uint32_t*>(inst);
-  if (!__atomic_compare_exchange_n(slot, &expected, want, false,
-                                   __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    return false;
-  }
-  DataBlock::syncDirect(inst, inst + 4);
-  return true;
 }
 
 inline void smashInst(TCA addr, uint32_t newInst) {

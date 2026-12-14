@@ -197,10 +197,10 @@ TCA getOrEmitStub(StubType type, SrcKey sk, SBInvOffset spOff) {
   auto const stub = emitStub(type, sk, spOff);
   if (stub == nullptr) return nullptr;
 
-  auto const pair = s_stubMap.insert({key, stub});
-  if (!pair.second) return pair.first->second;
+  // A binder can use the stub as soon as it appears in the map. Make sure
+  // isStub() already recognizes it so it cannot become a permanent branch.
   s_stubSet.insert({stub, true});
-  return stub;
+  return s_stubMap.insert({key, stub}).first->second;
 }
 
 bool isStub(TCA addr) {

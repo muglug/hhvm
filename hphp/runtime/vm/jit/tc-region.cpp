@@ -367,7 +367,8 @@ TCA findJumpTarget(TCA curEntry,
  */
 void smashOptBinds(CGMeta& meta,
                    TCA entry,  // nullptr for prologues
-                   const SrcKeyTransMap& srcKeyTrans) {
+                   const SrcKeyTransMap& srcKeyTrans,
+                   jit::fast_set<TCA>* pending) {
   jit::hash_set<TCA> smashed;
   decltype(meta.smashableBinds) newBinds;
 
@@ -392,8 +393,17 @@ void smashOptBinds(CGMeta& meta,
     assertx(code().inMainOrColdOrFrozen(bind.smashable.toSmash()) ||
             bind.smashable.type() == IncomingBranch::Tag::ADDR);
     assertx(code().inMainOrColdOrFrozen(succTCA));
-    bind.smashable.patch(succTCA);
-    bind.smashable.optimize();
+    // bindOutgoingEdges() chained non-fallback branches to the SrcRec.
+    // Defer their final target until profiling invalidation has finished.
+    using Tag = IncomingBranch::Tag;
+    auto const type = bind.smashable.type();
+    if (pending && !bind.fallback &&
+        (type == Tag::CALL || type == Tag::JMP || type == Tag::JCC)) {
+      pending->insert(bind.smashable.toSmash());
+    } else {
+      bind.smashable.patch(succTCA);
+      if (bind.fallback) bind.smashable.optimize();
+    }
     smashed.insert(bind.smashable.toSmash());
     meta.smashableLocations.erase(bind.smashable.toSmash());
   }
@@ -422,7 +432,8 @@ void smashOptBinds(CGMeta& meta,
  */
 void smashOptSortedOptFuncs(std::vector<FuncMetaInfo>& infos,
                             const PrologueTCAMap& prologueTCAs,
-                            const SrcKeyTransMap& srcKeyTrans) {
+                            const SrcKeyTransMap& srcKeyTrans,
+                            jit::fast_set<TCA>* pending) {
   BootStats::Block timer("RTA_smash_opt_funcs",
                          Cfg::Server::Mode);
   for (auto& finfo : infos) {
@@ -431,13 +442,22 @@ void smashOptSortedOptFuncs(std::vector<FuncMetaInfo>& infos,
       if (!translator->entry()) continue;
       assertx(code().inMainOrColdOrFrozen(translator->entry()));
 
-      if (isPrologue(translator->kind)) {
-        smashOptBinds(translator->meta(), nullptr, srcKeyTrans);
-      } else {
-        smashOptCalls(translator->meta(), prologueTCAs);
-        smashOptBinds(translator->meta(), translator->entry(), srcKeyTrans);
-      }
+      auto const prologue = isPrologue(translator->kind);
+      if (!prologue) smashOptCalls(translator->meta(), prologueTCAs);
+      smashOptBinds(translator->meta(), prologue ? nullptr : translator->entry(),
+                    srcKeyTrans, pending);
     }
+  }
+}
+
+void finalizeOptBinds(const SrcKeyTransMap& srcKeyTrans,
+                      const jit::fast_set<TCA>& pending) {
+  if (pending.empty()) return;
+  BootStats::Block timer("RTA_finalize_opt_binds", Cfg::Server::Mode);
+  for (auto const& [sk, translations] : srcKeyTrans) {
+    auto const sr = srcDB().find(sk);
+    always_assert(sr && !translations.empty());
+    sr->finalizeIncomingBranches(translations.front(), pending);
   }
 }
 
@@ -456,6 +476,14 @@ void invalidateFuncsProfSrcKeys(const std::vector<FuncMetaInfo>& infos,
     const_cast<Func*>(func)->resetFuncEntry();
     auto const numPrologues = func->numPrologues();
     for (int p = 0; p < numPrologues; p++) {
+      // A cached prologue without a profiling record can have direct
+      // callers. Only profiling entries and helper slots can be reset.
+      if (debug && canCollapseOnBind()) {
+        DEBUG_ONLY auto const entry = func->getPrologue(p);
+        assertx(entry == ustubs().fcallHelperThunk ||
+                entry == ustubs().fcallHelperNoTranslateThunk ||
+                pd->proflogueTransId(func, p) != kInvalidTransID);
+      }
       const_cast<Func*>(func)->resetPrologue(p);
     }
   };
@@ -598,7 +626,14 @@ void relocatePublishSortedOptFuncs(std::vector<FuncMetaInfo>& infos,
          "relocatePublishSortedOptFuncs: after relocateSortedOptFuncs:\n{}\n",
          show(srcKeyTrans));
 
-  smashOptSortedOptFuncs(infos, prologueTCAs, srcKeyTrans);
+  // Full RTA ends profiling. In an append-only TC, the first translation
+  // published for each invalidated key is permanent. Limit multi-instruction
+  // rewrites to this batch: older incoming branches may already be executing.
+  auto const finalize =
+    scope == OptFuncScope::AllProfiling && canCollapseOnBind();
+  jit::fast_set<TCA> pending;
+  smashOptSortedOptFuncs(infos, prologueTCAs, srcKeyTrans,
+                         finalize ? &pending : nullptr);
 
   FTRACE(3,
          "relocatePublishSortedOptFuncs: after smashOptSortedOptFuncs:\n{}\n",
@@ -609,6 +644,7 @@ void relocatePublishSortedOptFuncs(std::vector<FuncMetaInfo>& infos,
   }
 
   invalidateFuncsProfSrcKeys(infos, scope);
+  finalizeOptBinds(srcKeyTrans, pending);
 
   // Publish the metadata for all the translations/prologues before actually
   // publishing any of their code.  This is necessary because we've smashed
@@ -833,7 +869,7 @@ void RegionTranslator::publishCodeImpl() {
   TRACE(1, "newTranslation: %p  sk: %s\n",
         entry(), showShort(sk).c_str());
 
-  srcRec->newTranslation(loc, tailBranches);
+  srcRec->newTranslation(loc, kind, tailBranches);
   auto const func = sk.func();
   auto const numPosParams = func->numPositionalParams();
   if (sk == SrcKey{func, numPosParams, false, SrcKey::FuncEntryTag{}}) {
