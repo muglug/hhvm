@@ -337,6 +337,16 @@ struct ProfData {
     return const_cast<ProfData*>(this)->transRec(id);
   }
 
+  /*
+   * Call `body' on every translation record, holding the translation lock for
+   * reading throughout.
+   *
+   * `body' must not take the translation lock again, even for reading: a
+   * writer that starts waiting in between blocks the second acquisition
+   * forever.  It should not wait for other locks either, since their holders
+   * may be waiting for this one.  Copy out what is needed and work on the
+   * copy.
+   */
   template<class L>
   void forEachTransRec(L&& body) {
     std::shared_lock lock{m_transLock};

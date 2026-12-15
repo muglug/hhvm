@@ -764,19 +764,35 @@ void write_prof_data(ProfDataSerializer& ser, ProfData* pd) {
   write_profiled_funcs(ser, pd);
 
   write_raw(ser, pd->counterDefault());
+
+  // Collect the records and their counters under the translation lock, and
+  // write them out once it is released.  Writing a record locks its caller
+  // list or a SrcRec, and looks up other records, which takes the translation
+  // lock again.  Doing that with the lock held deadlocks once a request queues
+  // for the lock to reset the counters, because a waiting writer blocks every
+  // later reader.  Records are only ever added, so the pointers stay valid.
+  struct TransCounter {
+    TransID id;
+    const ProfTransRec* rec;
+    int64_t counter;
+  };
+  std::vector<TransCounter> trans;
   pd->forEachTransRec(
     [&] (const ProfTransRec* ptr) {
       auto const transID = ptr->isProfile() ?
         ptr->region()->entry()->profTransID() :
         pd->proflogueTransId(ptr->func(), ptr->prologueArgs());
-      write_raw(ser, transID);
-      write_prof_trans_rec(ser, ptr, pd);
       // forEachTransRec already grabs a read lock, and we're not
       // going to add a *new* counter here (so we don't need a write
       // lock).
-      write_raw(ser, *pd->transCounterAddrNoLock(transID));
+      trans.push_back({transID, ptr, *pd->transCounterAddrNoLock(transID)});
     }
   );
+  for (auto const& t : trans) {
+    write_raw(ser, t.id);
+    write_prof_trans_rec(ser, t.rec, pd);
+    write_raw(ser, t.counter);
+  }
   write_raw(ser, kInvalidTransID);
   write_raw<uint64_t>(ser, pd->baseProfCount());
 

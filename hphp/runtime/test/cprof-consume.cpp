@@ -17,10 +17,12 @@
 #include "hphp/runtime/vm/jit/cprof-consume.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <memory>
@@ -74,6 +76,7 @@
 #include "hphp/runtime/vm/jit/target-profile.h"
 #include "hphp/runtime/vm/jit/tc-internal.h"
 #include "hphp/runtime/vm/jit/tc.h"
+#include "hphp/runtime/vm/jit/trans-cfg.h"
 #include "hphp/runtime/vm/jit/trans-db.h"
 #include "hphp/runtime/vm/named-entity.h"
 #include "hphp/runtime/vm/repo-autoload-map-builder.h"
@@ -1584,7 +1587,7 @@ void checkFinalizedCalls(ProfData& pd, const Unit& unit,
 }
 #endif
 
-enum class NativeProfileCheck { None, Callers, StackPostconditions };
+enum class NativeProfileCheck { None, Callers, StackPostconditions, DebugDump };
 
 void runNativeRetranslateAll(
   int numWorkers,
@@ -1594,6 +1597,7 @@ void runNativeRetranslateAll(
   auto const calls = profileCheck != NativeProfileCheck::None;
   auto const stackPostconditions =
     profileCheck == NativeProfileCheck::StackPostconditions;
+  auto const debugDump = profileCheck == NativeProfileCheck::DebugDump;
   folly::test::TemporaryDirectory directory{"native-retranslate-all"};
   auto const root = directory.path().native() + "/";
   auto const oldSourceRoot = std::exchange(Cfg::Server::SourceRoot, root);
@@ -1634,6 +1638,8 @@ void runNativeRetranslateAll(
   }
   auto const oldSerdesMode =
     std::exchange(RuntimeOption::EvalJitSerdesMode, JitSerdesMode::Off);
+  auto const oldDebugLocation = Cfg::Jit::SerializeDebugLocation;
+  if (debugDump) Cfg::Jit::SerializeDebugLocation = root + "debugprof.jit";
   SCOPE_EXIT {
     Cfg::Server::SourceRoot = oldSourceRoot;
     Cfg::Server::Mode = oldServerMode;
@@ -1654,6 +1660,7 @@ void runNativeRetranslateAll(
     Cfg::Jit::RerunRetranslateAll = oldRerun;
     Cfg::Jit::SerdesDebugFunctions = oldDebugFunctions;
     RuntimeOption::EvalJitSerdesMode = oldSerdesMode;
+    Cfg::Jit::SerializeDebugLocation = oldDebugLocation;
     RID().updateJit();
   };
   RID().updateJit();
@@ -1750,7 +1757,51 @@ void runNativeRetranslateAll(
   auto const profPrologue = unit->funcs()[0]->getPrologue(0);
 #endif
   ASSERT_FALSE(mcgen::retranslateAllScheduled());
-  mcgen::checkRetranslateAll(true, true);
+  std::atomic<bool> retranslated{false};
+  std::vector<std::thread> helpers;
+  SCOPE_EXIT {
+    retranslated.store(true, std::memory_order_release);
+    for (auto& helper : helpers) helper.join();
+  };
+  if (debugDump) {
+    // Dumping a region looks up the profiling translations that jump to it,
+    // which takes ProfData's translation lock for each of them.
+    auto contended = kInvalidTransID;
+    for (auto const func : unit->funcs()) {
+      for (auto const id : profData->funcProfTransIDs(func)) {
+        auto const region = profData->transRec(id)->region();
+        if (!findPredTrans(*region, profData).empty()) contended = id;
+      }
+    }
+    ASSERT_NE(kInvalidTransID, contended);
+    // A request that resets the profiling counters takes that lock
+    // exclusively, so keep a writer queued on it throughout the dump.
+    helpers.emplace_back([&, contended] {
+      while (!retranslated.load(std::memory_order_acquire)) {
+        profData->transCounterAddr(contended);
+        std::this_thread::yield();
+      }
+    });
+    // A dump that deadlocks with the writer never returns to this thread.
+    helpers.emplace_back([&] {
+      auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds{60};
+      while (!retranslated.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() > deadline) {
+          std::fputs("RetranslateAll deadlocked dumping profile data\n",
+                     stderr);
+          std::fflush(stderr);
+          std::_Exit(1);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+      }
+    });
+  }
+  mcgen::checkRetranslateAll(true, !debugDump);
+  retranslated.store(true, std::memory_order_release);
+  if (debugDump) {
+    EXPECT_TRUE(std::filesystem::exists(Cfg::Jit::SerializeDebugLocation));
+  }
   ASSERT_TRUE(mcgen::retranslateAllComplete());
   EXPECT_TRUE(mcgen::retranslateAllScheduled());
   EXPECT_EQ(0, mcgen::getActiveWorker());
@@ -1855,6 +1906,12 @@ TEST(ContProfCapture, LiteralOnlyKeepsOptimizedCallsPatchable) {
 TEST(ContProfCapture, CapturesNativeCallsWithTemporaryStackSlots) {
   runRepoTest([] {
     runNativeRetranslateAll(1, false, NativeProfileCheck::StackPostconditions);
+  });
+}
+
+TEST(NativeRetranslateAll, DumpsProfileWhileTranslationLockIsContended) {
+  runRepoTest([] {
+    runNativeRetranslateAll(1, false, NativeProfileCheck::DebugDump);
   });
 }
 
